@@ -130,7 +130,7 @@ def ltt_regions(sigma=25, out=None):
            else os.path.join(DATA, 'ltt_s40_both', f'fixed_k3_s{sigma}.csv'))
     tab = pd.read_csv(src); tab = tab[tab.seed == 0] if 'seed' in tab else tab
     meths = [('plug-in', 'plug-in'), ('LTT-FST, l_FI (alpha 0.03)', r'LTT-FST on $\ell_{FI}$'),
-             ('ordered FST, lbar (alpha 0.08)', r'ordered FST on $\bar\ell$')]
+             ('ordered FST, lbar (alpha 0.1)', r'ordered FST on $\bar\ell$')]
     cmap = ListedColormap(['#e6e5e0', '#1baf7a', '#eda100', '#d0342c'])
     fig, axs = plt.subplots(2, 4, figsize=(18, 6.4), constrained_layout=True)
     for r, (noise, case) in enumerate(((True, 'noise 15 dB'), (False, 'no noise'))):

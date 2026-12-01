@@ -24,6 +24,7 @@ location, set the environment variable `POWERMAP_DATA`. For each setting, seed 0
 | `adaptive.py rings` | sets against rings at the λ certified by the sets | `tab:adaptive_rings` |
 | `adaptive.py constraints` | rule / sets / sets and rule / rings → `ltt_adaptive_k64/constraints.csv` | `tab:adaptive_multi` |
 | `adaptive.py kmax` | K = {1..32} against K = {1..64} | discussion (why K stops at 32) |
+| `check_fresh_cal.py` | outage with fresh calibration sets against subsets of one reservoir → `ltt_fresh_check/fresh_vs_reservoir.csv` | footnote of the "Calibration" paragraph |
 
 The main tables `tab:powermap_ltt` and `tab:powermap_adaptive` and the adaptive results come from the notebooks
 `ltt_sionna_powermap_gauss.ipynb` and `ltt_sionna_adaptive_k_gauss.ipynb` themselves. The figures of the overview come from
@@ -41,4 +42,7 @@ The main tables `tab:powermap_ltt` and `tab:powermap_adaptive` and the adaptive 
 
 * The adaptive rule needs scores and losses in float64 and a λ grid down to $10^{-12}$ (`LAMS_ADAPTIVE` in `common.py`).
   In float32, $1 - \pi^{32}$ is rounded to 0 for 15–19% of the samples.
+* The calibration sets are drawn fresh (`CAL = 'fresh'` in the notebooks): x from the evaluation points, Y ~ Bernoulli(p^k(x));
+  for the adaptive rule one uniform U gives Y^k = 1{U < p^k(x)} for all k. Subsets of one reservoir (`CAL = 'reservoir'`, pool.npz)
+  share its sampling error and bias the outage.
 * All numbers are on the evaluation points, i.e. at the users' positions. The maps are drawn at the cell centres.

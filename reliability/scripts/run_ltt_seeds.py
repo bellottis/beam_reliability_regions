@@ -46,7 +46,7 @@ def local_risk(gf, bands=((0, 25), (25, 50), (50, 75), (75, 200))):
         masks = [(f'{a}-{b} m', (dist >= a) & (dist < b)) for a, b in bands] + [('all', np.ones(len(dist), bool))]
         rr = np.random.default_rng(gf['seed'] + 2); acc = {lab: [] for lab, _ in masks}
         for _ in range(gf['n_reps']):
-            cal = rr.choice(len(c['Y']), gf['n_cal'], replace=False)
+            cal = gf['draw_cal'](c, rr)
             j = gf['select'](c, cal, gf['alpha_fi'], gf['alpha_lbar'])[('LTT-FST', 'l_FI')]
             inc = np.zeros(len(c['p_ev']), bool) if j is None else c['D_ev'][:, j]
             for lab, m in masks:
@@ -135,7 +135,7 @@ def mode_sweep():
             r['plug-in false in'] = np.mean(c['D_ev'][:, c['j_plug']] & ~c['in_true'])
             rr = np.random.default_rng(gf['seed'] + 2); loc = {k: [] for k in ('far', 'near', 'far_fail', 'near_fail')}
             for _ in range(gf['n_reps']):
-                cal = rr.choice(len(c['Y']), gf['n_cal'], replace=False)
+                cal = gf['draw_cal'](c, rr)
                 j = gf['select'](c, cal, gf['alpha_fi'], gf['alpha_lbar'])[('LTT-FST', 'l_FI')]
                 inc = np.zeros(len(c['p_ev']), bool) if j is None else c['D_ev'][:, j]
                 for key, m in (('far', dist >= 75), ('near', dist < 25)):

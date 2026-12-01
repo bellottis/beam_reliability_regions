@@ -478,7 +478,7 @@ from the BS. We use $\sigma = 25$\,m, in this transition: trusting the confidenc
 carries information, and the calibration has a real job to do. The same transition appears after the calibration (panels
 (c)--(e)): for $\sigma \ge 40$\,m LTT certifies about $40\%$ of $P_X$ and the adaptive rule needs about $30$ beams, for $\sigma = 25$\,m
 about $20\%$ and $43$ beams, and for $\sigma = 15$\,m LTT certifies almost nothing and every user does the full sweep. The outage stays
-below $\delta$ for every $\sigma$.
+below $\delta$ for every $\sigma$ (at most $0.04$).
 
 \paragraph{Accuracy and confidence of the network.} Figure~\ref{fig:conf_vs_dist} shows, as a function of the distance from the
 BS, the true top-$3$ accuracy of the network, $p^3$, and the accuracy it claims, its confidence $\pi^3$, averaged over the users.
@@ -521,8 +521,15 @@ the network would already be almost safe, while with $\sigma = 25$\,m it is not.
 \end{figure}
 
 \paragraph{Calibration.} We calibrate the region of the network with LTT as in Section~\ref{sec:ltt}, separately in the two
-cases, for $k = 3$, $p_R = 0.9$ and $\delta = 0.1$. The calibration reservoir is $20{,}000$ samples from the truth realisations (one
-realisation and one noise draw each), from which $500$ calibration sets of $n = 2000$ samples are drawn; Hoeffding--Bentkus
+cases, for $k = 3$, $p_R = 0.9$ and $\delta = 0.1$. The guarantee is a probability over the draw of the calibration set, so we
+draw $500$ independent calibration sets of $n = 2000$ samples from the law of the truth realisations: a position $x$ uniform over
+the outdoor area, then a random realisation of the cars and a noise draw, which makes the reduced sweep succeed with probability
+$p^3(x)$. In practice, $x$ is drawn from the evaluation points and $Y \sim \mathrm{Bernoulli}(p^3(x))$, so that the expected loss of a
+calibration sample is exactly the true risk used for the outage. In a real system there is only one calibration set; we need many
+to measure how often the guarantee fails. Taking all the sets as subsets of one fixed sample of measurements would not do: they
+would all share its sampling error, and the measured outage would describe that one sample rather than the draw of the
+calibration set.\footnote{With one fixed sample of $20{,}000$ measurements, which happens to have slightly fewer failures than the
+truth for $\sigma = 25$\,m with noise, the measured outage of LTT-FST on $\ell_{FI}$ is $0.07$ instead of $0.02$.} Hoeffding--Bentkus
 p-values; LTT with fixed-sequence testing (FST) on $\ell_{FI}$ from $\lambda = 0$ upward, and Bonferroni or ordered FST on $\bar\ell$; the
 largest certified $\lambda$, the empty set if none. FST on $\ell_{FI}$ needs nothing else: $\ell_{FI}$ is non-decreasing in $\lambda$, so the
 tests simply start at $\lambda = 0$. The procedures on $\bar\ell$ need two choices made in advance, because $\bar\ell$ is U-shaped: the start of
@@ -544,10 +551,12 @@ floor: $\E\bar\ell(\lambda) = \mathcal R(\lambda) + C \ge C + \mathcal R^*$, $\m
 because each label is one random draw, and $\mathcal R^*$ because no threshold on $\pi^k$ gives exactly $\XR$. The floor is $0.037$ with
 noise ($C = 0.017$, $\mathcal R^* = 0.020$) and $0.067$ without ($C = 0.025$, $\mathcal R^* = 0.042$): larger without noise, mostly through
 $\mathcal R^*$, because there $\pi^3$ orders the positions poorly. A level below the floor cannot be certified by any procedure (at
-$\alpha = 0.06$, for example, every procedure on $\bar\ell$ returns the empty set without noise). We use $\alpha = 0.08$, above the floor in
-both cases; it bounds the true risk by $\mathcal R \le \alpha - C$, that is $0.063$ with noise and $0.055$ without. Levels such as $0.1$ or
-$0.2$, natural for a classification error, would be loose here: at $\alpha = 0.3$ without noise the whole area satisfies the
-requirement on $\ell_{FI}$.
+$\alpha = 0.06$, for example, every procedure on $\bar\ell$ returns the empty set without noise), and a level just above it leaves the
+procedures almost no room: at $\alpha = 0.08$ Bonferroni returns the empty set without noise in $89\%$ of the calibration sets. We use
+$\alpha = 0.10$, at least $0.02$ above the floor in every case considered here ($k = 3$ and $5$, $\sigma = 25$ and $40$\,m, and the five
+trainings of the network, whose floors reach $0.078$); it bounds the true risk by $\mathcal R \le \alpha - C$, that is $0.083$ with noise
+and $0.075$ without. For $\ell_{FI}$, instead, levels such as $0.1$ or $0.2$, natural for a classification error, would be loose: at
+$\alpha = 0.3$ without noise the whole area satisfies the requirement on $\ell_{FI}$.
 
 \begin{table}[t]
   \centering
@@ -562,11 +571,11 @@ requirement on $\ell_{FI}$.
     method & $\alpha$ & outage & empty & size & false in & IoU & outage & empty & size & false in & IoU \\
     \hline
     plug-in                & --     & --     & $0$ & $0.22$ & $0.025$ & $0.54$ & --     & $0$    & $0.43$ & $0.158$ & $0.41$ \\
-    Naive, $\ell_{FI}$      & $0.03$ & $0.64$ & $0$ & $0.27$ & $0.040$ & $0.60$ & $0.61$ & $0$    & $0.23$ & $0.075$ & $0.27$ \\
-    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.07$ & $0$ & $0.24$ & $0.031$ & $0.57$ & $0.06$ & $0$    & $0.20$ & $0.062$ & $0.24$ \\
-    Naive, $\bar\ell$       & $0.08$ & $0.77$ & $0$ & $0.38$ & $0.103$ & $0.63$ & $0.65$ & $0$    & $0.26$ & $0.089$ & $0.29$ \\
-    Bonferroni, $\bar\ell$  & $0.08$ & $0.00$ & $0$ & $0.31$ & $0.061$ & $0.62$ & $0$    & $0.87$ & $0.01$ & $0.003$ & $0.01$ \\
-    ordered FST, $\bar\ell$ & $0.08$ & $0.08$ & $0$ & $0.34$ & $0.079$ & $0.63$ & $0.00$ & $0.00$ & $0.11$ & $0.035$ & $0.14$ \\
+    Naive, $\ell_{FI}$      & $0.03$ & $0.42$ & $0$ & $0.26$ & $0.038$ & $0.59$ & $0.46$ & $0$    & $0.23$ & $0.073$ & $0.26$ \\
+    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.02$ & $0$ & $0.24$ & $0.030$ & $0.56$ & $0.01$ & $0$    & $0.19$ & $0.061$ & $0.24$ \\
+    Naive, $\bar\ell$       & $0.10$ & $0.50$ & $0$ & $0.42$ & $0.131$ & $0.62$ & $0.45$ & $0$    & $0.41$ & $0.150$ & $0.40$ \\
+    Bonferroni, $\bar\ell$  & $0.10$ & $0.00$ & $0$ & $0.36$ & $0.089$ & $0.63$ & $0.00$ & $0$    & $0.26$ & $0.087$ & $0.29$ \\
+    ordered FST, $\bar\ell$ & $0.10$ & $0.02$ & $0$ & $0.39$ & $0.111$ & $0.63$ & $0.00$ & $0$    & $0.32$ & $0.111$ & $0.34$ \\
     \hline
   \end{tabular}}
 \end{table}
@@ -576,7 +585,7 @@ requirement on $\ell_{FI}$.
   \includegraphics[width=\textwidth]{powermap_ltt_regions_s25.png}
   \caption{Reliability set and its estimates for $k = 3$ ($\sigma = 25$\,m), with noise at $15$\,dB (top) and without noise
   (bottom), at the cell centres. Left: the true $\XR^3 = \{p^3 \ge p_R\}$. Then the regions $\XRhat = \{\pi^3 \ge 1 - \hat\lambda\}$ of
-  plug-in, of LTT-FST on $\ell_{FI}$ ($\alpha = 0.03$) and of the ordered FST on $\bar\ell$ ($\alpha = 0.08$), at the median
+  plug-in, of LTT-FST on $\ell_{FI}$ ($\alpha = 0.03$) and of the ordered FST on $\bar\ell$ ($\alpha = 0.10$), at the median
   $\hat\lambda$ over the $500$ calibration sets. Green: in both; orange: in $\XR^3$ only (missed); red: in $\XRhat$ only (falsely
   included). Size and IoU on the evaluation points. Triangle: the BS.}
   \label{fig:powermap_ltt_regions}
@@ -587,36 +596,38 @@ shows where the regions agree with $\XR^3$. With noise, every estimate covers th
 confident, and misses the side streets that are reliable but where the confidence of the network stays below $1 - \hat\lambda$
 (orange); the false inclusions (red) are concentrated in the far corner on the right, where the network is over-confident, and they
 grow as $\hat\lambda$ grows, from plug-in to the ordered FST. Without noise, plug-in includes large far areas that are not reliable,
-and LTT removes them only by shrinking the region to the centre of the main street: most of $\XR^3$ is then missed. In both cases LTT keeps the outage below $\delta$ (at most
-$0.08$) and Naive does not ($0.61$--$0.77$). What the network decides is how large the certified region can be. Far from the BS,
+and LTT-FST on $\ell_{FI}$ removes them only by shrinking the region to the centre of the main street: most of $\XR^3$ is then missed.
+The ordered FST on $\bar\ell$, which also pays for the missed positions, keeps more of the main street and of the streets below the BS,
+but takes back part of the far areas that are not reliable. In both cases LTT keeps the outage well below $\delta$ (at most
+$0.02$) and Naive does not ($0.42$--$0.50$). What the network decides is how large the certified region can be. Far from the BS,
 where it has no training data, the network is over-confident. With noise, however, its confidence there stays around $0.6$, below
-$p_R$, so few of these positions enter the plug-in region: it covers $0.22$ of $P_X$, of which $0.025$ lies outside $\XR^3$, and LTT-FST on $\ell_{FI}$ stops at $\hat\lambda = 0.13$,
-slightly above the plug-in value $0.1$, and certifies $0.24$ of $P_X$ against $0.34$ for $\XR^3$ ($0.31$--$0.34$ on $\bar\ell$). Its IoU,
-$0.57$--$0.63$, is close to the best of any threshold on $\pi^3$ ($0.64$): the region is limited by the score, not by the calibration.
+$p_R$, so few of these positions enter the plug-in region: it covers $0.22$ of $P_X$, of which $0.025$ lies outside $\XR^3$, and LTT-FST on $\ell_{FI}$ stops at $\hat\lambda = 0.12$,
+slightly above the plug-in value $0.1$, and certifies $0.24$ of $P_X$ against $0.34$ for $\XR^3$ ($0.36$--$0.39$ on $\bar\ell$). Its IoU,
+$0.56$--$0.63$, is close to the best of any threshold on $\pi^3$ ($0.64$): the region is limited by the score, not by the calibration.
 Without noise the over-confidence dominates and the score is much worse (on the evaluation points, Spearman correlation $0.31$ with $p^3$,
 against $0.59$ with noise; $37\%$ of the plug-in region outside $\XR^3$, against $11\%$). The threshold that minimises the true risk gives the empty region: including
-positions by their confidence costs more than it gains. LTT-FST on $\ell_{FI}$ shrinks the plug-in region from $0.43$ to $0.20$ of $P_X$,
-with an IoU of only $0.24$; on $\bar\ell$, just above its floor, Bonferroni returns the empty set in $87\%$ of the sets and the ordered
-FST certifies $0.11$. The calibration keeps the risk bounded, but recovering $\XR^3$ would need a score that reflects where the
+positions by their confidence costs more than it gains. LTT-FST on $\ell_{FI}$ shrinks the plug-in region from $0.43$ to $0.19$ of $P_X$,
+with an IoU of only $0.24$; on $\bar\ell$, with $0.03$ of room above its floor, Bonferroni and the
+ordered FST certify $0.26$ and $0.32$, with an IoU of $0.29$ and $0.34$: more of $\XR^3$, at the price of more false inclusions
+($0.09$ and $0.11$ of $P_X$). The calibration keeps the risk bounded, but recovering $\XR^3$ would need a score that reflects where the
 network has been trained.
 
 With $\sigma = 40$\,m (Table~\ref{tab:powermap_ltt_s40}) the network is better calibrated with noise: its plug-in region has only
-$0.005$ of $P_X$ falsely included, and LTT-FST enlarges it from $0.25$ to $0.37$ of $P_X$, with an IoU of $0.75$, close to the best of
+$0.005$ of $P_X$ falsely included, and LTT-FST enlarges it from $0.25$ to $0.37$ of $P_X$, with an IoU of $0.74$, close to the best of
 any threshold ($0.76$). Without noise even this network is over-confident ($30\%$ of the plug-in region lies outside $\XR^3$, against
-$37\%$ with $\sigma = 25$\,m), and LTT-FST shrinks the plug-in region from $0.46$ to $0.35$ of $P_X$, with an IoU of $0.39$ against
-$0.24$ with $\sigma = 25$\,m. On $\bar\ell$ the level $0.08$ is again just above the floor ($0.069$), and Bonferroni certifies nothing in
-$99\%$ of the sets, the ordered FST in $54\%$. The training density changes how much LTT can certify, not whether the guarantee holds:
-the outage stays at most $0.04$. Figure~\ref{fig:powermap_ltt_regions_s40} shows the regions. With noise, the better ranking of
+$37\%$ with $\sigma = 25$\,m), and LTT-FST shrinks the plug-in region from $0.46$ to $0.36$ of $P_X$, with an IoU of $0.39$ against
+$0.24$ with $\sigma = 25$\,m. On $\bar\ell$, $0.03$ above the floor ($0.069$), Bonferroni and the ordered FST
+certify $0.58$ and $0.69$ of $P_X$, with an IoU of $0.49$ and $0.54$. The training density changes how much LTT can certify, not whether the guarantee holds:
+the outage stays at most $0.03$. Figure~\ref{fig:powermap_ltt_regions_s40} shows the regions. With noise, the better ranking of
 the network lets LTT-FST take, besides the main street, most of the reliable side streets that it missed with $\sigma = 25$\,m
-(IoU $0.74$ against $0.57$), with few false inclusions around the buildings near the BS. Without noise the far corners are again
+(IoU $0.74$ against $0.56$), with few false inclusions around the buildings near the BS. Without noise the far corners are again
 falsely included by plug-in, and LTT removes them by shrinking the region, which still keeps the main street and the streets
 below the BS.
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{powermap_ltt_regions_s40.png}
-  \caption{As Figure~\ref{fig:powermap_ltt_regions}, for the network trained with $\sigma = 40$\,m. Without noise the ordered FST
-  certifies nothing in $54\%$ of the calibration sets; its region is drawn at the median $\hat\lambda$ over the other sets.}
+  \caption{As Figure~\ref{fig:powermap_ltt_regions}, for the network trained with $\sigma = 40$\,m.}
   \label{fig:powermap_ltt_regions_s40}
 \end{figure}
 
@@ -631,17 +642,17 @@ below the BS.
     method & $\alpha$ & outage & empty & size & IoU & outage & empty & size & IoU \\
     \hline
     plug-in                 & --     & --     & $0$ & $0.25$ & $0.61$ & --     & $0$    & $0.46$ & $0.43$ \\
-    Naive, $\ell_{FI}$      & $0.03$ & $0.53$ & $0$ & $0.39$ & $0.75$ & $0.24$ & $0$    & $0.39$ & $0.40$ \\
-    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.04$ & $0$ & $0.37$ & $0.75$ & $0.01$ & $0$    & $0.35$ & $0.39$ \\
-    Bonferroni, $\bar\ell$  & $0.08$ & $0.00$ & $0$ & $0.44$ & $0.76$ & $0$    & $0.99$ & $0.00$ & $0.00$ \\
-    ordered FST, $\bar\ell$ & $0.08$ & $0.01$ & $0$ & $0.46$ & $0.75$ & $0$    & $0.54$ & $0.13$ & $0.16$ \\
+    Naive, $\ell_{FI}$      & $0.03$ & $0.51$ & $0$ & $0.39$ & $0.75$ & $0.43$ & $0$    & $0.40$ & $0.41$ \\
+    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.03$ & $0$ & $0.37$ & $0.74$ & $0.02$ & $0$    & $0.36$ & $0.39$ \\
+    Bonferroni, $\bar\ell$  & $0.10$ & $0.00$ & $0$ & $0.49$ & $0.73$ & $0.00$ & $0$    & $0.58$ & $0.49$ \\
+    ordered FST, $\bar\ell$ & $0.10$ & $0.01$ & $0$ & $0.51$ & $0.71$ & $0.02$ & $0$    & $0.69$ & $0.54$ \\
     \hline
   \end{tabular}
 \end{table}
 
 Retraining the network changes these numbers but not the
 conclusions: over $5$ trainings with $\sigma = 25$\,m, $\XR^3$ covers $0.33$--$0.37$ of $P_X$ with noise and the LTT-FST region
-$0.19$--$0.24$, and LTT keeps the outage at most $0.07$ for every network.
+$0.19$--$0.24$, and LTT keeps the outage at most $0.04$ for every network.
 
 \paragraph{Where the risk is.} The guarantee of LTT is marginal: it bounds the risk averaged over $P_X$, not in every part of the
 area. To see how the risk is spread, we evaluate the region selected by LTT-FST on $\ell_{FI}$ in each of the $500$ calibration sets
@@ -662,22 +673,22 @@ local risk $p_R\,\P(X \in \XRhat, Y = 0 \mid X \in \text{band})$, the quantity b
     distance from the BS & share of $P_X$ & failure rate in $\XRhat$ & local risk & local risk $> \alpha$
                          & failure rate in $\XRhat$ & local risk & local risk $> \alpha$ \\
     \hline
-    $0$--$25$\,m   & $0.07$ & $0.07$ & $0.029$ & $0.30$ & $0.05$ & $0.027$ & $0.39$ \\
-    $25$--$50$\,m  & $0.22$ & $0.07$ & $0.045$ & $0.94$ & $0.02$ & $0.006$ & $0$    \\
-    $50$--$75$\,m  & $0.33$ & $0.06$ & $0.016$ & $0$    & $0.10$ & $0.018$ & $0$    \\
-    above $75$\,m  & $0.39$ & $0.09$ & $0.019$ & $0$    & $0.24$ & $0.040$ & $0.98$ \\
+    $0$--$25$\,m   & $0.07$ & $0.07$ & $0.028$ & $0.17$ & $0.05$ & $0.025$ & $0.25$ \\
+    $25$--$50$\,m  & $0.22$ & $0.07$ & $0.043$ & $0.92$ & $0.02$ & $0.006$ & $0$    \\
+    $50$--$75$\,m  & $0.33$ & $0.06$ & $0.016$ & $0$    & $0.10$ & $0.017$ & $0$    \\
+    above $75$\,m  & $0.39$ & $0.09$ & $0.019$ & $0$    & $0.23$ & $0.038$ & $0.96$ \\
     \hline
-    whole area     & $1$    & $0.07$ & $0.024$ & $0.04$ & $0.11$ & $0.024$ & $0.07$ \\
+    whole area     & $1$    & $0.07$ & $0.024$ & $0.03$ & $0.11$ & $0.023$ & $0.02$ \\
     \hline
   \end{tabular}}
 \end{table}
 
-Over the whole area the two cases have the same risk ($0.024$) and both keep the outage below $\delta$, but the risk is concentrated
+Over the whole area the two cases have about the same risk ($0.024$ and $0.023$) and both keep the outage below $\delta$, but the risk is concentrated
 where the network is weak, and where this is depends on its training data. With $\sigma = 40$\,m it lies close to the BS, where the
 borders between beams are dense and the network misplaces some of them: between $25$ and $50$\,m from the BS the local risk exceeds
-$\alpha$ in $94\%$ of the calibration sets. With $\sigma = 25$\,m this area is learned well ($2\%$ failures), and the risk moves far from
-the BS, where the network has no data: beyond $75$\,m users inside the region fail in $24\%$ of the sweeps, and the local risk exceeds
-$\alpha$ in $98\%$ of the sets. In both cases the unreliable areas are compensated by large, well-learned areas where the region is
+$\alpha$ in $92\%$ of the calibration sets. With $\sigma = 25$\,m this area is learned well ($2\%$ failures), and the risk moves far from
+the BS, where the network has no data: beyond $75$\,m users inside the region fail in $23\%$ of the sweeps, and the local risk exceeds
+$\alpha$ in $96\%$ of the sets. In both cases the unreliable areas are compensated by large, well-learned areas where the region is
 much safer than required. A single threshold on $\pi^3$ cannot separate the two, because the network is equally confident in both.
 The guarantee therefore holds for the average user, not for every area. A local guarantee would need either a separate calibration
 per area, with fewer calibration samples in each, or a score that reflects where the network has been trained. The same
@@ -723,17 +734,17 @@ at the same $\alpha$, and all $64$ outside.
     \hline
     ideal $k^\star$ (truth)         & $28.5$ & $0.018$ & --     & $1$    & $9.1$  & $0.037$ & --     & $1$    \\
     plug-in ($\lambda = 1 - p_R$)    & $11.5$ & $0.271$ & --     & $0.50$ & $4.3$  & $0.212$ & --     & $0.59$ \\
-    Naive, adaptive                 & $39.0$ & $0.029$ & $0.31$ & $0.94$ & $37.8$ & $0.029$ & $0.34$ & $0.94$ \\
-    LTT-FST, adaptive               & $41.2$ & $0.024$ & $0.01$ & $0.95$ & $43.0$ & $0.023$ & $0.01$ & $0.95$ \\
-    LTT-FST, fixed $k = 5$          & $47.5$ & $0.024$ & $0.05$ & --     & $51.5$ & $0.022$ & $0.00$ & --     \\
-    LTT-FST, fixed $k = 3$          & $49.3$ & $0.024$ & $0.07$ & --     & $52.1$ & $0.023$ & $0.06$ & --     \\
+    Naive, adaptive                 & $39.1$ & $0.029$ & $0.29$ & $0.94$ & $37.6$ & $0.029$ & $0.35$ & $0.94$ \\
+    LTT-FST, adaptive               & $41.4$ & $0.023$ & $0.01$ & $0.95$ & $42.8$ & $0.023$ & $0.01$ & $0.95$ \\
+    LTT-FST, fixed $k = 5$          & $47.8$ & $0.023$ & $0.03$ & --     & $50.9$ & $0.023$ & $0.00$ & --     \\
+    LTT-FST, fixed $k = 3$          & $49.5$ & $0.023$ & $0.02$ & --     & $52.2$ & $0.022$ & $0.01$ & --     \\
     \hline
   \end{tabular}}
 \end{table}
 
 \paragraph{Results of the adaptive rule.} Table~\ref{tab:powermap_adaptive}. LTT keeps the outage of the adaptive rule at most
-$0.01$, while Naive fails in $31\%$ and $34\%$ of the calibration sets, and at the same level and with the same guarantee the
-adaptive rule sweeps fewer beams than the best fixed $k$: $41.2$ against $47.5$ with noise ($13\%$ fewer) and $43.0$ against $51.5$
+$0.01$, while Naive fails in $29\%$ and $35\%$ of the calibration sets, and at the same level and with the same guarantee the
+adaptive rule sweeps fewer beams than the best fixed $k$: $41.4$ against $47.8$ with noise ($13\%$ fewer) and $42.8$ against $50.9$
 without ($16\%$ fewer). Both are still far from the ideal rule ($28.5$ and $9.1$ beams). The reason is the over-confidence of the network far from
 the BS, which harms the adaptive rule much more than a fixed $k$. Plug-in has a true risk of $0.27$ with noise and $0.21$ without:
 about $30\%$ and $24\%$ of the users do a reduced sweep and miss the best beam, and the target is met at only $50\%$ and $59\%$ of
@@ -744,12 +755,12 @@ per user on average with noise, where the ideal rule needs the full sweep at $39
 users $14$ beams on average where the ideal rule needs $47$, and only $1\%$ of them receive the full sweep, against $70\%$ for the
 ideal rule. LTT corrects this with a
 very small $\hat\lambda$, which sends most of the area far from the BS to the full sweep (Figure~\ref{fig:powermap_adaptive}). The gap to
-$k^\star$ is due to the score more than to the level: at $\alpha = 0.05$ LTT still sweeps $36.2$ beams with noise and $31.6$ without.
+$k^\star$ is due to the score more than to the level: at $\alpha = 0.05$ LTT still sweeps $36.4$ beams with noise and $31.2$ without.
 
-With $\sigma = 40$\,m (Table~\ref{tab:powermap_adaptive_s40}) the adaptive rule comes close to the ideal rule: it needs $29.9$ beams
-with noise against $27.0$, and $11.6$ without noise against $4.5$, and it saves $19\%$ and $69\%$ of the beams of the best fixed $k$
-($37.0$ and $37.2$). Plug-in is still not safe (true risk $0.059$ and $0.087$, above $\alpha$), but LTT needs only a small correction:
-$\hat\lambda = 0.028$ with noise and $0.001$ without, that is, the network must claim $97.2\%$ and $99.9\%$, against $99.96\%$ and
+With $\sigma = 40$\,m (Table~\ref{tab:powermap_adaptive_s40}) the adaptive rule comes close to the ideal rule: it needs $30.1$ beams
+with noise against $27.0$, and $11.4$ without noise against $4.5$, and it saves $19\%$ and $69\%$ of the beams of the best fixed $k$
+($37.1$ and $36.5$). Plug-in is still not safe (true risk $0.059$ and $0.087$, above $\alpha$), but LTT needs only a small correction:
+$\hat\lambda = 0.025$ with noise and $0.001$ without, that is, the network must claim $97.5\%$ and $99.9\%$, against $99.96\%$ and
 $99.99995\%$ with $\sigma = 25$\,m. The adaptive rule thus gains the most when the score is good, and relies the most on the
 calibration when it is not.
 
@@ -764,10 +775,10 @@ calibration when it is not.
     \hline
     ideal $k^\star$ (truth)         & $27.0$ & $0.020$ & --     & $1$    & $4.5$  & $0.042$ & --     & $1$    \\
     plug-in ($\lambda = 1 - p_R$)    & $25.2$ & $0.059$ & --     & $0.84$ & $3.9$  & $0.087$ & --     & $0.68$ \\
-    Naive, adaptive                 & $28.5$ & $0.031$ & $0.55$ & $0.91$ & $10.2$ & $0.027$ & $0.16$ & $0.94$ \\
-    LTT-FST, adaptive               & $29.9$ & $0.024$ & $0.05$ & $0.94$ & $11.6$ & $0.022$ & $0.01$ & $0.96$ \\
-    LTT-FST, fixed $k = 5$          & $37.0$ & $0.024$ & $0.03$ & --     & $37.2$ & $0.022$ & $0.02$ & --     \\
-    LTT-FST, fixed $k = 3$          & $41.4$ & $0.024$ & $0.04$ & --     & $42.5$ & $0.023$ & $0.01$ & --     \\
+    Naive, adaptive                 & $28.8$ & $0.029$ & $0.38$ & $0.92$ & $10.0$ & $0.028$ & $0.29$ & $0.94$ \\
+    LTT-FST, adaptive               & $30.1$ & $0.023$ & $0.02$ & $0.94$ & $11.4$ & $0.023$ & $0.01$ & $0.96$ \\
+    LTT-FST, fixed $k = 5$          & $37.1$ & $0.024$ & $0.02$ & --     & $36.5$ & $0.023$ & $0.04$ & --     \\
+    LTT-FST, fixed $k = 3$          & $41.6$ & $0.024$ & $0.03$ & --     & $42.2$ & $0.023$ & $0.02$ & --     \\
     \hline
   \end{tabular}
 \end{table}
@@ -793,7 +804,7 @@ hyperparameter is reliable if $L_C$ risks satisfy $\mathcal R_l(\lambda) \le \al
 that at least one of them is violated, and $p_\lambda = \max_l p_{l,\lambda}$ is a valid p-value for it~\cite[Lemma~5.1]{farzaneh2026ltt},
 so that FST on $p_\lambda$ gives $\P(\mathcal R_l(\hat\lambda) \le \alpha_l\ \forall l) \ge 1 - \delta$. With one constraint
 $\mathrm{R}^k_{\mathrm{FI}} \le \alpha$ per $k \in \mathcal K$, this is~\eqref{eq:pac_sets}, and it holds in the experiments: the share
-of the calibration sets in which some $\mathrm{R}^k_{\mathrm{FI}}$ exceeds $\alpha$ is at most $0.04$ (Table~\ref{tab:adaptive_multi}).
+of the calibration sets in which some $\mathrm{R}^k_{\mathrm{FI}}$ exceeds $\alpha$ is at most $0.02$ (Table~\ref{tab:adaptive_multi}).
 
 The guarantee on the sets, however, does not imply the guarantee on the rule, because the users who sweep $k$ beams are not
 those of $\XRhat^k(\lambda)$. They are only the \emph{ring}
@@ -814,7 +825,7 @@ threshold certified by~\eqref{eq:pac_sets} alone ($\sigma = 25$\,m, noise): the 
 would fail with $16$ beams in $4.8\%$ of the sweeps, but the $0.7\%$ of the users who actually sweep $16$ beams fail in $16.9\%$ of
 them; every $\mathrm{R}^k_{\mathrm{FI}}$ is at most $0.022$, but the risks of the rings add up to $\mathcal R_{\mathrm{ad}} = 0.039 > \alpha$.
 Over the $500$ calibration sets, calibrating on the sets alone sweeps fewer beams than LTT on $\ell_{\mathrm{ad}}$, but the risk of the rule
-exceeds $\alpha$ in $97$--$100\%$ of the sets.
+exceeds $\alpha$ in $94$--$100\%$ of the sets.
 
 \begin{table}[t]
   \centering
@@ -853,7 +864,7 @@ Finally, the same framework can bound each region of the rule separately, if the
 the sets. Grouping the numbers of beams into $G = 7$ regions ($1$, $2$, $3$, $4$--$5$, $6$--$10$, $11$--$20$, $21$--$32$), the joint
 risks $\mathcal R_g(\lambda) = p_R\,\P(\hat k_\lambda(X) \in g,\ b^\star \notin B^{\hat k_\lambda(X)}(X)) \le \alpha / G$ add up to
 $\mathcal R_{\mathrm{ad}} \le \alpha$, with no region above $\alpha / G$. The split of $\alpha$ must be fixed before calibration, however,
-and an equal split wastes most of it: the certified rules have a total risk of only $0.001$--$0.003$ and sweep $47$--$64$ beams. A
+and an equal split wastes most of it: the certified rules have a total risk of only $0.001$--$0.003$ and sweep $47$--$63$ beams. A
 truly local guarantee, $\P(b^\star \notin B^{\hat k}(X) \mid \hat k(X) \in g) \le \varepsilon$, can be written as the risk
 $\E[\I\{\hat k_\lambda(X) \in g\}\,\I\{\text{miss}\} + \varepsilon\,(1 - \I\{\hat k_\lambda(X) \in g\})] = \varepsilon - \P(g)\,(\varepsilon - \P(\text{miss} \mid g)) \le \varepsilon$,
 but its margin below $\varepsilon$ is proportional to the size of the region: at $\lambda = 0$ every region is almost empty, the p-value is
@@ -874,10 +885,10 @@ region fails in $3$--$11\%$ of the sweeps.
     & \multicolumn{3}{c}{noise} & \multicolumn{3}{c}{no noise} & \multicolumn{3}{c}{noise} & \multicolumn{3}{c}{no noise} \\
     constraints & beams & rule & sets & beams & rule & sets & beams & rule & sets & beams & rule & sets \\
     \hline
-    rule, $\mathcal R_{\mathrm{ad}} \le \alpha$                                   & $41.2$ & $0.01$ & $0$    & $43.0$ & $0.01$ & $0$    & $29.9$ & $0.05$ & $0$    & $11.6$ & $0.01$ & $0$    \\
-    sets, $\mathrm{R}^k_{\mathrm{FI}} \le \alpha\ \forall k$                       & $36.5$ & $0.97$ & $0.01$ & $31.3$ & $0.99$ & $0.00$ & $25.2$ & $1.00$ & $0.04$ & $7.9$  & $0.97$ & $0.01$ \\
-    sets and rule                                                                 & $41.2$ & $0.01$ & $0$    & $43.0$ & $0.01$ & $0$    & $29.9$ & $0.05$ & $0$    & $11.6$ & $0.01$ & $0$    \\
-    rings, $\mathcal R_g \le \alpha / G$                                          & $63.5$ & $0$    & --     & $58.1$ & $0$    & --     & $46.6$ & $0$    & --     & $46.7$ & $0$    & --     \\
+    rule, $\mathcal R_{\mathrm{ad}} \le \alpha$                                   & $41.4$ & $0.01$ & $0$    & $42.8$ & $0.01$ & $0$    & $30.1$ & $0.02$ & $0$    & $11.4$ & $0.01$ & $0$    \\
+    sets, $\mathrm{R}^k_{\mathrm{FI}} \le \alpha\ \forall k$                       & $36.7$ & $0.94$ & $0.01$ & $30.6$ & $0.99$ & $0.01$ & $25.6$ & $1.00$ & $0.02$ & $7.8$  & $0.99$ & $0.00$ \\
+    sets and rule                                                                 & $41.4$ & $0.01$ & $0$    & $42.8$ & $0.01$ & $0$    & $30.1$ & $0.02$ & $0$    & $11.4$ & $0.01$ & $0$    \\
+    rings, $\mathcal R_g \le \alpha / G$                                          & $63.1$ & $0$    & --     & $58.5$ & $0$    & --     & $46.9$ & $0$    & --     & $51.0$ & $0$    & --     \\
     rings, $\P(\text{miss} \mid g) \le \varepsilon$                                & $64$   & $0$    & --     & $64$   & $0$    & --     & $64$   & $0$    & --     & $64$   & $0$    & --     \\
     \hline
   \end{tabular}}
