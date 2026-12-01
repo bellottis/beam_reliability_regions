@@ -1,0 +1,179 @@
+% Synthetic validation. Insert in report.tex before \section{Discussion} with \input{synthetic_section}.
+% Numbers: reliability/ltt_synthetic_deepmimo.ipynb (k = 5) and ltt_synthetic_deepmimo_k3.ipynb (k = 3), Section 6;
+% oracle accuracies from eval_px.npz (most frequent k beams over the 1000 draws of each point).
+% Buildings and codebook checks (Section 8 of the notebooks):
+% synthetic/deepmimo_extras.py (extras.npz, extras.txt).
+
+\section{Validation on a synthetic dataset with a known truth}\label{sec:synthetic}
+
+\subsection{Objective and procedure}\label{sec:syn_objective}
+
+We want the certified region $\XRhat(\hat\lambda)$ to approximate the reliability set $\XR = \{x : p^k(x) \ge p_R\}$. On
+the real data neither $p^k$ nor $\XR$ is known, and $\XR$ can only be estimated (Section~\ref{sec:res_region}). We
+therefore build a synthetic dataset on a ray-traced scene, where both can be computed.
+
+\paragraph{Construction.} Positions $x$ are drawn i.i.d.\ from a density $P_X$ on the free area of the scene (outside the
+buildings). Each position is paired with its best beam in an $M$-beam oversampled DFT codebook $\{f_m\}$ at the base
+station: with the narrowband channel $h(x) \in \mathbb{C}^N$ given by the ray tracer, the measured best beam is
+\begin{equation}\label{eq:syn_best}
+  b^\star(x) = \arg\max_{m} \big| f_m^{\mathsf H} h(x) + n_m \big|^2 .
+\end{equation}
+Randomness is added at every draw (GPS error, fading, blockage, receiver noise), so that the label $Y^k$ of
+\eqref{eq:Y} is random given $x$. Its success probability $p^k(x) = \P(Y^k = 1 \mid x)$ is then computed at a set of evaluation positions by repeating
+the draw many times at each of them, and $\XR$ follows.
+
+\paragraph{Procedure.} As on the real data, the labelled points are split into \emph{beam data}, on which the network is
+trained and validated, and \emph{reliability data}, from which the calibration sets are drawn. LTT selects $\hat\lambda$ on
+a calibration set, and the certified region $\XRhat(\hat\lambda)$ of \eqref{eq:region} is compared with the
+true $\XR$: on the map, and through the shares of $P_X$ that are missed ($\XR \setminus \XRhat$) and falsely included
+($\XRhat \setminus \XR$), and the $\mathrm{IoU}$.
+
+\paragraph{How $\lambda$ relates to the objective.} LTT does not choose $\lambda$ to approximate $\XR$: it returns the
+largest $\lambda$ whose risk is certified to be at most $\alpha$ with probability at least $1 - \delta$. How close the region
+then gets to $\XR$ depends on the loss and on $\alpha$:
+\begin{itemize}
+  \item with the false-inclusion loss \eqref{eq:FI}, a small $\alpha$ gives a region inside $\XR$ that misses part of it,
+        a large $\alpha$ a region that covers $\XR$ and adds positions outside it; the region is closest to $\XR$ when
+        $\alpha$ is near the false-inclusion risk of $\XR$ itself;
+  \item the surrogate loss
+        $\bar\ell(x, Y; \lambda) = p_R\, \hat d\, (1 - Y) + (1 - p_R)(1 - \hat d)\, Y$, with $\hat d = \I\{x \in \XRhat(\lambda)\}$,
+        targets the objective directly: its risk $\E_X[p_R\, \hat d\, (1 - p^k(X)) + (1 - p_R)(1 - \hat d)\, p^k(X)]$ is
+        minimised pointwise by $\hat d = \I\{p^k(x) \ge p_R\}$, that is by $\XR$. It is not monotone in $\lambda$, so LTT
+        tests it on a fixed grid with a Bonferroni correction.
+\end{itemize}
+In both cases every candidate region is a level set of $\pi^k$, so no $\lambda$ can do better than the order of the
+positions given by $\pi^k$. The synthetic truth measures how close the certified region gets to $\XR$, and how much of
+the remaining difference is due to the score rather than to the calibration.
+
+\subsection{Dataset}\label{sec:syn_data}
+
+\paragraph{Data.} The dataset is generated from the DeepMIMO ray-tracing scenario \texttt{asu\_campus\_3p5}: one base
+station with a $16$-element ULA and a $64$-beam oversampled DFT codebook, and $85$k ray-traced user positions on a
+$1$\,m grid over a university campus. Randomness is added to the deterministic ray tracing at every draw:
+\begin{itemize}
+  \item a GPS error of $1$\,m;
+  \item an independent uniform phase on every path;
+  \item blockage of the LoS path with probability $0.3$ and of every other path with probability $0.1$, $20$\,dB each;
+  \item receiver noise, with a median best-beam SNR of $15$\,dB.
+\end{itemize}
+The positions are drawn i.i.d.\ from a density $P_X$ made of four clusters placed at LoS/NLoS edges and in NLoS areas,
+plus a uniform background, so no thinning or effective sample size is needed. The files are:
+\begin{itemize}
+  \item a pool of $20{,}000$ labelled points, split into beam-train ($30\%$), beam-val ($10\%$) and a calibration
+        reservoir ($60\%$);
+  \item $2{,}000$ evaluation points from $P_X$, each with $1{,}000$ independent draws, which give the true $p^k(x)$
+        (Monte Carlo error at most $0.009$ near $p_R$) and hence the true $\XR$;
+  \item a $2$\,m grid of the campus, with $400$ draws per point, used for the maps.
+\end{itemize}
+The array response and the codebook are built from the path angles of the ray tracing; we checked them against
+DeepMIMO's own routines. The $64$ DFT beams coincide with \texttt{steering\_vec} at the same angles ($|\langle \cdot,\cdot
+\rangle| = 1$ for every beam), and with DeepMIMO's channels for the same $16$-element array the deterministic best beam
+is the same for $91.5\%$ of the users and differs by at most one beam for $99.8\%$, with a median power difference of
+$0.07$\,dB where they differ (ties between neighbouring beams).
+The network, the false-inclusion loss and LTT-FST are those of the previous sections, with $p_R = 0.9$ and
+$\delta = 0.1$. Calibration is repeated on $500$ sets of $n = 2{,}000$ points drawn from the reservoir; Naive takes the
+largest $\lambda$ with $\hat R_n(\lambda) \le \alpha$.
+
+\paragraph{The task is harder than on the real data.} The added randomness limits what any predictor can achieve. The
+best possible top-$k$ set at each position (the $k$ beams that are most often best over the $1{,}000$ draws) succeeds
+on average with probability $0.37$, $0.64$ and $0.74$ for $k = 1, 3, 5$. The network reaches $0.32$, $0.58$ and $0.67$,
+close to this ceiling; on the real data it reaches $0.38$, $0.68$ and $0.82$ (Table~\ref{tab:acc}). The true reliability
+set covers $24.7\%$ of $P_X$ for $k = 3$ and $40.6\%$ for $k = 5$. Its shape is also more complex than on a single
+road: NLoS areas, reflections and beam edges give $p^k(x)$ thin streaks and sharp boundaries.
+
+\subsection{Results}\label{sec:syn_results}
+
+\begin{table}[H]
+  \centering
+  \caption{Synthetic data, $500$ calibration sets of $n = 2{,}000$ i.i.d.\ points. Outage: share of the sets where the
+  true risk of $\hat\lambda$ exceeds $\alpha$. Size, missed ($\XR \setminus \XRhat$) and false in
+  ($\XRhat \setminus \XR$) as shares of $P_X$; $\mathrm{IoU}$ between $\XRhat(\hat\lambda)$ and the true $\XR$. Means over
+  the $500$ sets.}
+  \label{tab:synthetic}
+  \begin{tabular}{llcccccc}
+    \toprule
+    & $\alpha$ & \multicolumn{2}{c}{outage} & size & missed & false in & IoU \\
+    \cmidrule(lr){3-4}
+    & & LTT-FST & Naive & \multicolumn{4}{c}{LTT-FST} \\
+    \midrule
+    $k = 3$ & $0.01$ & $0.058$ & $0.748$ & $0.174$ & $0.094$ & $0.021$ & $0.57$ \\
+    $|\XR| = 0.247$
+            & $0.02$ & $0.074$ & $0.738$ & $0.252$ & $0.050$ & $0.056$ & $0.65$ \\
+            & $0.03$ & $0.088$ & $0.732$ & $0.311$ & $0.034$ & $0.098$ & $0.62$ \\
+            & $0.05$ & $0.038$ & $0.604$ & $0.392$ & $0.022$ & $0.167$ & $0.54$ \\
+    \midrule
+    $k = 5$ & $0.01$ & $0.022$ & $0.630$ & $0.225$ & $0.194$ & $0.012$ & $0.51$ \\
+    $|\XR| = 0.406$
+            & $0.02$ & $0.004$ & $0.294$ & $0.337$ & $0.104$ & $0.035$ & $0.68$ \\
+            & $0.03$ & $0.008$ & $0.304$ & $0.430$ & $0.043$ & $0.066$ & $0.77$ \\
+            & $0.05$ & $0.014$ & $0.486$ & $0.528$ & $0.007$ & $0.128$ & $0.75$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Validity.} With the truth known, the outage is measured rather than estimated. LTT-FST keeps it below
+$\delta = 0.1$ for every $k$ and $\alpha$ (Table~\ref{tab:synthetic}). Naive, which has no safety margin, fails in
+$29\%$ to $75\%$ of the sets: its $\hat\lambda$ is the point where the estimated risk crosses $\alpha$, so the true risk
+lies above $\alpha$ about half of the time. With i.i.d.\ data and $n = 2{,}000$, the smallest certifiable level is
+$p_R(1 - \delta^{1/n}) = 0.001$, so the levels of the real data, and lower ones, can be certified without any
+correction for dependence.
+
+\paragraph{The certified region.} The guarantee is on the average risk, not on the inclusion $\XRhat \subseteq \XR$.
+A small $\alpha$ gives a region inside $\XR$ that misses part of it; a large $\alpha$ covers $\XR$ but adds positions
+outside it. The best agreement is at $\alpha = 0.02$ for $k = 3$ ($\mathrm{IoU} = 0.65$) and at $\alpha = 0.03$ for
+$k = 5$ ($\mathrm{IoU} = 0.77$), close to the false-inclusion risk of $\XR$ itself ($0.008$ and $0.013$). This best
+$\alpha$ is an oracle choice: it is found by comparing with the true $\XR$, which is not available in practice, and it
+is used only to show how close the certified region can get to $\XR$ (here and in
+Figure~\ref{fig:synthetic_map}). The calibration itself uses only the reservoir; the evaluation points and the grid serve
+only to measure the results against the truth. This is the
+same level of agreement as on the real data ($\mathrm{IoU} = 0.72$ with the effective sample size,
+Table~\ref{tab:region}). The real data is the easier task, but there the reference is the $K$-NN estimate of
+$\XR$ ($K = 50$), which smooths away the fine structure that the exact truth contains here.
+
+\paragraph{What limits the region.} Every candidate region $\{x : \pi^k(x) \ge 1 - \lambda\}$ is a level set of the
+softmax score, so LTT chooses only how large the region is, not its shape. Figure~\ref{fig:synthetic_pi} compares
+$\pi^k(x)$ with the true $p^k(x)$. Most positions with $\pi^k$ close to $1$ are reliable, but some positions with
+$\pi^k \approx 0.9$--$1$ have $p^k$ between $0.6$ and $0.9$, and some with $\pi^k \approx 0.5$--$0.8$ have $p^k > 0.9$. No
+threshold can separate them: the smallest symmetric difference $P_X(\XRhat(\lambda) \,\triangle\, \XR)$ over all
+$\lambda$ is about $0.10$ of $P_X$ for both $k$, even with unlimited calibration data. The certified regions of LTT-FST
+reach this limit within about $0.01$ at the best $\alpha$, so the remaining error comes from the score, not from the
+calibration. Naive has regions of similar shape and IoU but no guarantee; the cost of the guarantee is a slightly
+smaller region.
+
+\paragraph{The surrogate loss.} LTT with Bonferroni on $\bar\ell$ ($10$ values of $\lambda$, chosen on beam-val) gives an
+outage of at most $0.002$ at every $\alpha$, and at $\alpha = 0.07$ a symmetric difference of $0.12$ of $P_X$ for both $k$, close to the best of
+the false-inclusion loss ($0.11$). Its level has to be set above the smallest risk of $\bar\ell$ over $\lambda$ ($0.048$
+for $k = 3$, $0.049$ for $k = 5$, against $0.042$ and $0.041$ for $\XR$ itself, again the cost of ranking by $\pi^k$):
+at $\alpha = 0.06$ nothing is certified in $87\%$ and $92\%$ of the calibration sets. Since $\bar\ell$ needs this knowledge of
+its own minimum, and the Bonferroni correction makes it conservative, the false-inclusion loss with fixed-sequence
+testing remains the main choice.
+
+\paragraph{On the map.} Figure~\ref{fig:synthetic_map} shows the regions on the campus, with the buildings. The false
+inclusions lie mainly along the streets near the base station, where blockage of the direct path lowers $p^k$ but the
+network is confident; the missed positions are the thin reflection streaks behind the buildings, which the network
+smooths out.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/synthetic_map_k3.pdf}
+  \caption{Synthetic data, $k = 3$: true $p^k(x)$ (left), softmax score $\pi^k(x)$ (centre) and the region of LTT-FST at
+  the best $\alpha = 0.02$, median $\hat\lambda = 0.152$ over the $500$ calibration
+  sets, against $\XR$ (right). Grey: buildings; triangle: base station. The map for $k = 5$ is \texttt{figures/synthetic\_map\_k5.pdf}.}
+  \label{fig:synthetic_map}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.42\linewidth]{figures/synthetic_pi_vs_p_k3.png}\hfill
+  \includegraphics[width=0.42\linewidth]{figures/synthetic_pi_vs_p_k5.png}
+  \caption{Synthetic data: softmax score $\pi^k(x)$ against the true success probability $p^k(x)$ at the $2{,}000$
+  evaluation points, $k = 3$ (left) and $k = 5$ (right). Dashed: $p_R = 0.9$.}
+  \label{fig:synthetic_pi}
+\end{figure}
+
+\paragraph{Caveats.} The true $p^k(x)$ has a Monte Carlo error of about $\pm 0.009$, so positions with $p^k$ near $p_R$ may
+be assigned to the wrong side of $\XR$. The true risk is averaged over $2{,}000$ evaluation points ($\pm 0.003$, the
+same order as the LTT margin at $n = 2{,}000$), and the $500$ calibration sets are drawn from one fixed reservoir; both
+add noise to the measured outage. In a repetition on half of the reservoir with the sets drawn with replacement, so
+that the guarantee holds exactly with respect to the reservoir, the outage of LTT-FST is at most $0.024$ for both $k$.
+All results use one network.

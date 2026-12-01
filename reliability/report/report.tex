@@ -1,0 +1,656 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{bm}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+
+% ---------- macros ----------
+\newcommand{\E}{\mathbb{E}}
+\renewcommand{\P}{\mathbb{P}}
+\newcommand{\I}{\mathbb{I}}
+\newcommand{\XR}{\mathcal{X}^k_R}
+\newcommand{\XRhat}{\hat{\mathcal{X}}^k_R}
+\newcommand{\Dcal}{\mathcal{D}_{\mathrm{cal}}}
+\newcommand{\Dev}{\mathcal{D}_{\mathrm{ev}}}
+\newcommand{\neff}{n_{\mathrm{eff}}}
+\newcommand{\deff}{\mathrm{deff}}
+\newcommand{\lFI}{\ell_{\mathrm{FI}}}
+\newcommand{\lad}{\ell_{\mathrm{ad}}}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}
+
+\title{Certified reliability regions for location-based beam selection\\
+       \large Calibration with Learn then Test on passes of vehicles}
+\author{Sofia Bellotti}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A beam predictor that uses the position of the user can replace the full sweep of $64$ beams by a sweep of its $k$
+highest-ranked beams, at the price of missing the best beam. We certify, with Learn then Test (LTT), the region of
+positions where the reduced sweep can be trusted: with probability at least $1-\delta$ over the calibration data, the
+probability that a position is trusted and the best beam is missed is at most $\alpha$. The data of DeepSense~6G come in
+\emph{passes} of vehicles, whose consecutive samples are strongly dependent, so the calibration points of LTT cannot be
+taken as the samples themselves. We compare three ways of building them (thinning, effective sample size, all samples
+counted as i.i.d.) over $500$ random splits into calibration and evaluation passes. Thinning and the effective sample size
+keep the outage below $\delta = 0.1$ at every level $\alpha$, while counting all samples as i.i.d.\ gives outages of
+$0.13$--$0.21$. With $k = 3$ and $\alpha = 0.01$ the effective sample size certifies a region close to an estimate of the
+true reliability set (overlap $0.72$). Letting each position use the smallest $k \le 32$ it is trusted with, with one
+threshold shared by all $k$, reduces the sweep from $41$--$45$ beams (fixed $k = 3$ or $5$) to about $14$ beams at
+$\alpha = 0.05$, with the same guarantee.
+\end{abstract}
+
+\tableofcontents
+
+% ============================================================================
+\section{Problem}\label{sec:problem}
+
+\subsection{Beam selection from the position}
+A base station serves a user with one of $M = 64$ beams. Finding the best beam $b^\star$ (the highest received power)
+requires a \emph{full sweep} of the $M$ beams. A beam predictor ranks the beams from the position $x$ of the user; sweeping
+only its $k$ highest-ranked beams, $\mathrm{Top}\text{-}k(x)$, saves a fraction $1 - k/M$ of the sweep, but fails when
+$b^\star \notin \mathrm{Top}\text{-}k(x)$~\cite{morais2023}. The success of the reduced sweep and its probability are
+\begin{equation}
+  Y^k = \I\{b^\star \in \mathrm{Top}\text{-}k(X)\} \in \{0, 1\},
+  \qquad
+  p^k(x) = \P(Y^k = 1 \mid X = x).
+  \label{eq:Y}
+\end{equation}
+Since the sets $\mathrm{Top}\text{-}k$ are nested, $Y^k$ and $p^k(x)$ are non-decreasing in $k$.
+
+\subsection{Reliability set}
+Following~\cite{dette2026trustworthydecisionsreliabilityset}, the positions where the reduced sweep can be trusted
+form the \emph{reliability set}
+\begin{equation}
+  \XR = \{x : p^k(x) \geq p_R\},
+  \label{eq:XR}
+\end{equation}
+with a target reliability $p_R$ ($p_R = 0.9$ throughout). $p^k$ is unknown, so $\XR$ is approximated by a region
+$\XRhat$ built from a score and calibrated on data: inside $\XRhat$ the user sweeps $k$ beams, outside it the full
+sweep is used. The goal is a region as large as possible (fewer beams swept on average) that does not include too many
+positions where the reduced sweep fails.
+
+\subsection{Score and family of regions}
+The predictor is a neural network with a softmax output over the $M$ beams; let $\pi^k(x)$ be the total softmax
+probability of its $k$ highest-ranked beams, a confidence that $b^\star$ is among them. The score
+$s_k(x) = 1 - \pi^k(x)$ defines the nested family of regions
+\begin{equation}
+  \XRhat(\lambda) = \{x : s_k(x) \leq \lambda\}, \qquad \lambda \in \Lambda = \{0, 0.0025, 0.005, \dots, 0.7\},
+  \label{eq:region}
+\end{equation}
+which grows with $\lambda$. The plug-in choice $\lambda = 1 - p_R$ would trust the confidence of the network as it is;
+we instead choose $\lambda$ on calibration data, so that the guarantee of Section~\ref{sec:ltt} holds whatever the quality
+of $\pi^k$.
+
+% ============================================================================
+\section{Data and beam predictor}\label{sec:data}
+
+\paragraph{Data.} DeepSense~6G~\cite{deepsense6g}, Scenarios~8 and~9: the same base station and road, hence one site,
+with $10007$ samples in $219$ trajectories ($4043$ samples in $83$ trajectories for Scenario~8, $5964$ in $136$ for
+Scenario~9). Each sample has a calibrated GPS position and the received power of every beam; the positions of both
+scenarios are min--max normalised together to $[0,1]^2$, as in the code of~\cite{morais2023}. The road is about $22$~m
+long and $8$~m wide.
+
+\paragraph{Passes.} A trajectory, or \emph{pass}, is one transit of a vehicle along the road: $30$ to $65$ consecutive
+samples (median $45$). Consecutive samples of a pass have almost the same position and the same best beam, so they are
+strongly dependent; different passes are independent.
+
+\paragraph{Splits.} The $219$ passes are shuffled once (seed $18$) and split by pass:
+\begin{center}
+\begin{tabular}{lrrl}
+  \toprule
+  set & passes & samples & use \\
+  \midrule
+  beam-train       & $24$  & $1074$ & training of the network \\
+  beam-validation  & $12$  & $549$  & choice of the epoch; decorrelation lag and design effect (Section~\ref{sec:passes}) \\
+  reliability pool & $183$ & $8384$ & calibration ($90$ passes) and evaluation ($93$ passes), Section~\ref{sec:eval} \\
+  \bottomrule
+\end{tabular}
+\end{center}
+The reliability pool is never seen by the network, and the calibration and evaluation passes are disjoint.
+
+\paragraph{Predictor.} The fully connected network of~\cite{morais2023}: $5$ layers of $256$ nodes, inputs quantised on a
+$200 \times 200$ grid, $60$ epochs (batch $32$, learning rate $0.01$, $L_2$ decay $10^{-5}$), keeping the weights of the
+epoch with the best top-1 accuracy on beam-validation. Its top-$k$ accuracies are in Table~\ref{tab:acc}.
+
+\begin{table}[H]
+  \centering
+  \caption{Top-$k$ accuracy (\%) of the network, each pass weighing the same.}
+  \label{tab:acc}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    & top-1 & top-2 & top-3 & top-5 & top-7 & top-10 \\
+    \midrule
+    reliability pool & $37.9$ & $55.8$ & $68.0$ & $81.7$ & $89.6$ & $95.4$ \\
+    beam-validation  & $36.5$ & $52.1$ & $62.9$ & $76.3$ & $84.3$ & $87.8$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+With $k = 3$ the reduced sweep succeeds at $68\%$ of the positions, well below $p_R = 0.9$: the reliability set is a
+small part of the road, and must be located by the score.
+
+% ============================================================================
+\section{Certified regions with Learn then Test}\label{sec:ltt}
+
+\subsection{False-inclusion loss}
+With $\hat d(x; \lambda) = \I\{x \in \XRhat(\lambda)\}$, the \emph{false-inclusion} loss and its risk are
+\begin{equation}
+  \lFI(x, Y^k; \lambda) = p_R\, \hat d(x; \lambda)\,(1 - Y^k) \in \{0, p_R\},
+  \qquad
+  \mathcal{R}^k(\lambda) = \E\big[\lFI(X, Y^k; \lambda)\big] = p_R\, \P\big(X \in \XRhat(\lambda),\ Y^k = 0\big).
+  \label{eq:FI}
+\end{equation}
+A loss is incurred when a position is trusted and the reduced sweep misses the best beam. The loss is non-decreasing in
+$\lambda$, since the regions are nested. Conditioning on $X$,
+\begin{equation}
+  \mathcal{R}^k(\lambda) = p_R\, \E\big[\I\{X \in \XRhat(\lambda)\}\,(1 - p^k(X))\big],
+  \label{eq:FIp}
+\end{equation}
+so a bound $\mathcal{R}^k(\lambda) \le \alpha$ bounds the average failure probability over the region:
+\begin{equation}
+  \E\big[p^k(X) \mid X \in \XRhat(\lambda)\big] \;\geq\; 1 - \frac{\alpha}{p_R\, P_X(\XRhat(\lambda))}.
+  \label{eq:avgrel}
+\end{equation}
+It is a guarantee on average over the region, not at every position: positions with $p^k < p_R$ can be included if they are
+compensated by more reliable ones (Section~\ref{sec:res_region}).
+
+\subsection{The guarantee}
+Given calibration data $\Dcal$, we look for $\hat\lambda = \hat\lambda(\Dcal)$ with
+\begin{equation}
+  \P_{\Dcal}\big(\mathcal{R}^k(\hat\lambda) \leq \alpha\big) \geq 1 - \delta .
+  \label{eq:guarantee}
+\end{equation}
+The probability is over the draw of the calibration data; $\delta = 0.1$ throughout. The \emph{outage} is the event
+$\mathcal{R}^k(\hat\lambda) > \alpha$; \eqref{eq:guarantee} asks for an outage probability at most $\delta$.
+
+\subsection{Learn then Test}
+LTT~\cite{angelopoulos2021ltt} turns \eqref{eq:guarantee} into multiple testing: for each $\lambda$ it tests
+$H_\lambda : \mathcal{R}^k(\lambda) > \alpha$ and certifies the $\lambda$ whose hypothesis is rejected.
+
+\paragraph{p-values.} With $n$ i.i.d.\ calibration points and empirical risk $\hat{\mathcal{R}}^k(\lambda)$, the losses are
+rescaled to $[0, 1]$, $\hat L = \hat{\mathcal{R}}^k(\lambda)/p_R$ and $a = \alpha/p_R$, and the Hoeffding--Bentkus
+p-value~\cite{bates2021rcps,hoeffding1963,bentkus2004} is
+\begin{equation}
+  p_\lambda = \min\Big(1,\ \exp\big(-n\, h(\hat L, a)\big)\,\I\{\hat L < a\} + \I\{\hat L \ge a\},\
+            e\, \P\big(\mathrm{Bin}(n, a) \leq \lceil n \hat L \rceil\big)\Big),
+  \quad
+  h(u, a) = u \log\frac{u}{a} + (1-u)\log\frac{1-u}{1-a}.
+  \label{eq:HB}
+\end{equation}
+Under $H_\lambda$, $\P(p_\lambda \le \delta) \le \delta$. The p-value depends on the data only through $\hat L$ and $n$:
+\emph{$n$ is the number of i.i.d.\ points the empirical risk is worth}, which is the central issue with passes
+(Section~\ref{sec:passes}).
+
+\paragraph{Fixed-sequence testing.} Since the loss is monotone in $\lambda$, the hypotheses are tested in increasing order
+of $\lambda$, starting from $\lambda = 0$; every $\lambda$ with $p_\lambda \le \delta$ is certified, and the procedure stops at
+the first $p_\lambda > \delta$. The selected threshold $\hat\lambda$ is the largest certified $\lambda$ (the largest region),
+and \eqref{eq:guarantee} holds with no correction for the number of $\lambda$ tested~\cite{angelopoulos2021ltt}. If no
+$\lambda$ is certified, the region is empty and every position uses the full sweep.
+
+\paragraph{Smallest certifiable level.} Even with $\hat L = 0$, the Hoeffding term gives $p_\lambda = (1 - a)^n$, so a region
+can be certified only if
+\begin{equation}
+  \alpha \geq p_R\, \big(1 - \delta^{1/n}\big) \approx \frac{p_R \log(1/\delta)}{n},
+  \label{eq:alphamin}
+\end{equation}
+$0.023$ for $n = 90$, $0.0076$ for $n = 270$ and $0.0017$ for $n = 1254$: small levels need many calibration points.
+
+\paragraph{Baseline.} \emph{Naive}: the largest $\lambda$ with $\hat{\mathcal{R}}^k(\lambda) \le \alpha$, on the same
+calibration points, with no correction for the randomness of $\hat{\mathcal{R}}^k$.
+
+% ============================================================================
+\section{Calibration points from passes}\label{sec:passes}
+
+\subsection{Distribution of the position}
+Positions are generated by vehicles: we model the passes as i.i.d.\ draws $\tau \sim P_\tau$, a pass $\tau$ having $n_\tau$
+consecutive samples $\{(x_{\tau,i}, Y^k_{\tau,i})\}_{i=1}^{n_\tau}$, and define the distribution of the position as that of a
+sample drawn uniformly from a random pass:
+\begin{equation}
+  P_X(A) = \E_{\tau \sim P_\tau}\Big[\frac{1}{n_\tau}\sum_{i=1}^{n_\tau} \I\{x_{\tau,i} \in A\}\Big],
+  \qquad A \subseteq [0,1]^2 ,
+  \label{eq:PX}
+\end{equation}
+so that every pass weighs the same, irrespective of its length. $(X, Y^k)$ is drawn in the same way, and $p^k$ and $\XR$
+are defined under this joint law. The risk of a per-sample loss is then an average over passes,
+\begin{equation}
+  \mathcal{R}^k(\lambda) = \E_\tau\big[Z^k_\tau(\lambda)\big],
+  \qquad
+  Z^k_\tau(\lambda) = \frac{1}{n_\tau}\sum_{i=1}^{n_\tau} \lFI(x_{\tau,i}, Y^k_{\tau,i}; \lambda),
+  \label{eq:Ztau}
+\end{equation}
+where $Z^k_\tau$ is the average loss of pass $\tau$. The calibration data are $n_T = 90$ passes drawn i.i.d.\ from $P_\tau$,
+independent of the passes that trained the network.
+
+\subsection{Why the samples cannot be used as they are}
+The samples of a pass are correlated (Figure~\ref{fig:acf}): the loss of two samples $h$ apart has an autocorrelation of
+about $0.6$ at $h = 1$. Feeding all $N = \sum_\tau n_\tau$ calibration samples to \eqref{eq:HB} with $n = N$ overstates the
+information: the p-values are too small and $\hat\lambda$ too large. We consider three ways of building
+$\hat{\mathcal{R}}^k$ and $n$; all target the risk \eqref{eq:Ztau}.
+
+\paragraph{Thinning.} From each calibration pass we keep $m$ equally spaced samples with a random offset,
+$i_j = \lfloor (u_\tau + j - 1)\, n_\tau / m \rfloor$, $j = 1, \dots, m$, with $u_\tau \sim \mathrm{U}[0,1)$, and set
+\begin{equation}
+  \hat{\mathcal{R}}^k(\lambda) = \frac{1}{n_T\, m}\sum_{\tau \in \Dcal} \sum_{j=1}^{m}
+  \lFI(x_{\tau,i_j}, Y^k_{\tau,i_j}; \lambda), \qquad n = n_T\, m .
+  \label{eq:thin}
+\end{equation}
+A sample chosen at random among the $m$ is uniform over its pass, so each point has distribution \eqref{eq:PX}, and points
+of different passes are independent. Points of the same pass are treated as independent, which is justified by their
+spacing: $m$ is the largest value such that $\lfloor n_\tau / m \rfloor \geq h_0$ for every calibration pass, where $h_0$ is
+the lag beyond which the autocorrelation of the loss along a pass is below $\varepsilon = 0.05$. $m = 1$ (one random point per
+pass) is exactly i.i.d.
+
+\paragraph{Effective sample size.} All samples are kept, through the pass averages, and counted at their effective size:
+\begin{equation}
+  \hat{\mathcal{R}}^k(\lambda) = \frac{1}{n_T}\sum_{\tau \in \Dcal} Z^k_\tau(\lambda),
+  \qquad
+  n = \neff = \Big\lfloor \frac{N}{\deff} \Big\rfloor,
+  \qquad
+  \deff = \frac{\operatorname{Var}\big(\hat{\mathcal{R}}^k(\lambda)\big)}{\sigma^2(\lambda) / N},
+  \label{eq:neff}
+\end{equation}
+where $\sigma^2(\lambda) = p_R \mathcal{R}^k - (\mathcal{R}^k)^2$ is the variance of a single loss under \eqref{eq:PX}. The
+design effect~\cite{kish1965} is the number of correlated samples that carry the information of one independent sample,
+so that $\hat{\mathcal{R}}^k$ has the variance of a mean of $\neff$ i.i.d.\ losses. This matches the variance but is an
+approximation, not an exact i.i.d.\ argument.
+
+\paragraph{All samples (counter-example).} The pass-weighted mean of all samples with $n = N$, as if they were i.i.d.
+
+\paragraph{Exact alternative.} The pass averages $Z^k_\tau$ are i.i.d.\ across passes with values in $[0, p_R]$, so
+\eqref{eq:HB} applied to $Z^k_\tau/p_R$ with $n = n_T$ is valid without any assumption within a pass. It is conservative,
+since \eqref{eq:HB} does not use the smaller variance of $Z^k_\tau$, and it is not used below.
+
+\subsection{Estimating $h_0$ and $\deff$ without the calibration data}
+$h_0$ and $\deff$ are estimated on the beam-validation passes, which are disjoint from calibration and evaluation, and fixed
+before calibration:
+\begin{itemize}
+  \item $h_0$: for each $\lambda$ of a grid $\Lambda_0$, the first lag at which the autocorrelation of
+        $\I\{\lFI > 0\}$, pooled over the passes, is at most $\varepsilon = 0.05$; $h_0$ is the largest over $\Lambda_0$;
+  \item $\deff$: the variance of $\hat{\mathcal{R}}^k$ by resampling passes with replacement ($300$ resamples), divided by
+        $\sigma^2/N$, at the $\lambda$ of $\Lambda_0$.
+\end{itemize}
+$\Lambda_0$ must contain the $\lambda$ where $\hat\lambda$ is selected, since both quantities grow with $\lambda$ (larger regions
+contain longer stretches of failures). For $k = 3$, $\Lambda_0 = \{0.10, 0.125, \dots, 0.35\}$ and $\deff$ is the median over
+$\Lambda_0$. For the adaptive rule of Section~\ref{sec:adaptive}, whose $\hat\lambda$ is much smaller, $\Lambda_0$ is set by the
+beam-validation risk (Section~\ref{sec:ad_method}). Estimating $h_0$ on the calibration passes would make $m$ depend on the
+calibration data; on the beam-train passes, the network fits the data and the failures are rarer.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fi_acf.pdf}
+  \caption{$k = 3$. Left: autocorrelation of the loss along the beam-validation passes, for $\lambda \in \Lambda_0$; it falls
+  below $\varepsilon = 0.05$ within $h_0 = 9$ samples. Right: decorrelation lag per $\lambda$ on beam-validation (used) and on
+  the calibration passes (for reference only), against the smallest spacing of $m$ points in the shortest pass ($30$
+  samples). $m^\star = 3$ is the largest $m$ whose spacing ($10$) exceeds $h_0$.}
+  \label{fig:acf}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{$k = 3$: size given to \eqref{eq:HB} on the $90$ calibration passes of one split ($N = 4109$ samples).}
+  \label{tab:sizes}
+  \begin{tabular}{lrl}
+    \toprule
+    scheme & $n$ & \\
+    \midrule
+    thinning              & $270$  & $m^\star = 3$ points per pass ($h_0 = 9$; $m^\star = 3$ in $498$ of $500$ splits) \\
+    effective sample size & $1254$ & $\deff = 3.28$ on beam-validation, about $14$ points per pass \\
+    all samples           & $4109$ & counts $3.3$ times the information \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Checks.} With $m^\star = 3$ the thinned points behave as i.i.d.: their design effect is $0.91$ (range
+$0.87$--$1.07$ over $\Lambda_0$; Figure~\ref{fig:deff}), while the pass mean of all samples has a design effect of $2.7$
+($2.0$--$3.9$). On the calibration passes the design effect is $0.76$ times the beam-validation value (median over
+$\Lambda_0$, range $0.53$--$1.15$): $\neff$ is, if anything, slightly conservative.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth]{figures/fi_deff.pdf}
+  \caption{$k = 3$: design effect of the calibration risk for $m$ thinned points per pass and for all samples (median and
+  range over $\Lambda_0$). $1$ means that the points behave as i.i.d.}
+  \label{fig:deff}
+\end{figure}
+
+% ============================================================================
+\section{Evaluation}\label{sec:eval}
+On each of $500$ random splits, the $183$ passes of the reliability pool are divided into $90$ calibration and $93$
+evaluation passes $\Dev$. Each scheme selects $\hat\lambda$ on the calibration passes, and its risk is assessed on the
+evaluation passes by
+\begin{equation}
+  \hat{\mathcal{R}}^k_{\mathrm{ev}}(\hat\lambda) = \frac{1}{|\Dev|}\sum_{\tau \in \Dev} Z^k_\tau(\hat\lambda),
+  \label{eq:Rev}
+\end{equation}
+the empirical counterpart of \eqref{eq:Ztau} on new vehicles. The \emph{outage} is the fraction of splits with
+$\hat{\mathcal{R}}^k_{\mathrm{ev}}(\hat\lambda) > \alpha$; a valid scheme has outage at most $\delta = 0.1$, up to the noise of
+\eqref{eq:Rev} and a Monte Carlo standard error of about $0.013$. The size of the region is the share of evaluation
+positions in $\XRhat(\hat\lambda)$ (pass-weighted), and the average number of beams swept is
+$k\, P_X(\XRhat) + 64\,(1 - P_X(\XRhat))$.
+
+% ============================================================================
+\section{Results for $k = 3$}\label{sec:res_k3}
+
+\subsection{Validity and size of the region}
+\begin{table}[H]
+  \centering
+  \caption{$k = 3$, $500$ splits: outage (must be $\le \delta = 0.1$) and median share of the evaluation positions in the
+  certified region.}
+  \label{tab:k3}
+  \begin{tabular}{lrrrrr}
+    \toprule
+    $\alpha$ & $0.01$ & $0.02$ & $0.03$ & $0.05$ & $0.08$ \\
+    \midrule
+    \multicolumn{6}{l}{\emph{outage}} \\
+    Naive                 & $0.488$ & $0.446$ & $0.406$ & $0.480$ & $0.478$ \\
+    LTT, thinning         & $0.036$ & $0.016$ & $0.020$ & $0.022$ & $0.026$ \\
+    LTT, effective sample size & $0.036$ & $0.036$ & $0.012$ & $0.014$ & $0.084$ \\
+    LTT, all samples      & $0.180$ & $0.126$ & $0.128$ & $0.202$ & $0.208$ \\
+    \midrule
+    \multicolumn{6}{l}{\emph{share of positions in the region (swept with $3$ beams)}} \\
+    Naive                 & $0.194$ & $0.238$ & $0.276$ & $0.358$ & $0.464$ \\
+    LTT, thinning         & $0.054$ & $0.090$ & $0.205$ & $0.255$ & $0.352$ \\
+    LTT, effective sample size & $0.087$ & $0.210$ & $0.243$ & $0.318$ & $0.421$ \\
+    LTT, all samples      & $0.149$ & $0.223$ & $0.256$ & $0.335$ & $0.444$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fi_splits.pdf}
+  \caption{$k = 3$, $500$ splits: median size of the certified region (left) and outage (right) against $\alpha$.}
+  \label{fig:k3}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Thinning and the effective sample size are valid} at every $\alpha$ (outage $0.012$--$0.084$). The effective
+        sample size certifies larger regions, especially at small $\alpha$ ($8.7\%$ against $5.4\%$ of the positions at
+        $\alpha = 0.01$, $21\%$ against $9\%$ at $\alpha = 0.02$): it uses all samples, and with $n = 270$ thinning is close to
+        the smallest certifiable level \eqref{eq:alphamin} at $\alpha = 0.01$.
+  \item \textbf{Counting all samples as i.i.d.\ is invalid}: outage $0.13$--$0.21$, for a region only slightly larger than
+        with the effective sample size. The gain of ignoring the dependence is small; the loss of the guarantee is not.
+  \item \textbf{Naive} has outage $0.41$--$0.49$: the empirical risk is noisy, and selecting the largest $\lambda$ with
+        $\hat{\mathcal{R}}^k \le \alpha$ lands above $\alpha$ about half of the time.
+\end{itemize}
+Figure~\ref{fig:density} shows the distribution of the evaluation risk over the splits at $\alpha = 0.03$. The densities of the
+effective sample size are irregular because $\hat\lambda$ takes few distinct values on the grid $\Lambda$.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fi_risk_density_splits.pdf}
+  \caption{$k = 3$, $\alpha = 0.03$: evaluation risk of the selected $\hat\lambda$ over the $500$ splits. Left: the two schemes
+  kept; right: all samples as i.i.d.\ and Naive. The shaded area right of $\alpha$ is the outage.}
+  \label{fig:density}
+\end{figure}
+
+\subsection{Comparison with the reliability set}\label{sec:res_region}
+$p^k(x)$ is not observed: almost every position appears once in the data, with a single label $Y^k \in \{0, 1\}$ ($9775$ of
+the $10007$ positions are distinct). To assess how well $\XRhat(\hat\lambda)$ approximates $\XR$, we estimate $p^k$ on the
+evaluation passes by a $K$-nearest-neighbour average,
+\begin{equation}
+  \hat p^k(x) = \frac{1}{K}\sum_{j \in \mathcal{N}_K(x)} Y^k_j ,
+  \qquad
+  \hat{\mathcal{X}}^{k,\mathrm{est}}_R = \{x : \hat p^k(x) \geq p_R\},
+  \label{eq:pknn}
+\end{equation}
+where $\mathcal{N}_K(x)$ are the $K$ evaluation samples closest to $x$ in metres, leaving out the sample at $x$. With $K = 50$
+the neighbours lie within about $0.2$~m of $x$ and come from about $47$ different passes, so \eqref{eq:pknn} averages over
+passes, as $p^k$ does. The estimate assumes that $p^k$ is nearly constant at this scale and is not certified; the results
+change little for $K$ between $50$ and $200$, or with distances in the normalised coordinates.
+
+We report, over the evaluation positions, the share of positions in $\XRhat(\hat\lambda)$ with $\hat p^k < p_R$, the mean of
+$\hat p^k$ inside the region, the share of $\hat{\mathcal{X}}^{k,\mathrm{est}}_R$ covered by the region, and the overlap
+\begin{equation}
+  \mathrm{IoU} = \frac{\big|\XRhat(\hat\lambda) \cap \hat{\mathcal{X}}^{k,\mathrm{est}}_R\big|}
+                      {\big|\XRhat(\hat\lambda) \cup \hat{\mathcal{X}}^{k,\mathrm{est}}_R\big|} ,
+\end{equation}
+equal to $1$ when the two sets coincide (Table~\ref{tab:region}, Figure~\ref{fig:regions}).
+
+% Numbers: ltt_k3_fi_thinning.ipynb, Section 7, one split (seed 18 + 100); outage row over the 500 splits.
+\begin{table}[H]
+  \centering
+  \caption{$k = 3$, $\alpha = 0.01$: certified region against the estimated reliability set \eqref{eq:pknn} ($K = 50$), which
+  contains $17.7\%$ of the evaluation positions. One split; the outage is over the $500$ splits.}
+  \label{tab:region}
+  \begin{tabular}{lccc}
+    \toprule
+                                                          & Thinning & Effective sample size & All samples (i.i.d.) \\
+    \midrule
+    $n$ in \eqref{eq:HB}                                  & $270$    & $1254$                & $4109$ \\
+    $\hat\lambda$                                         & $0.0475$ & $0.1075$              & $0.145$ \\
+    positions in the region                               & $8.6\%$  & $18.6\%$              & $21.0\%$ \\
+    in the region with $\hat p^k < p_R$                   & $2.1\%$  & $3.4\%$               & $4.4\%$ \\
+    mean $\hat p^k$ in the region                         & $0.918$  & $0.927$               & $0.923$ \\
+    share of $\hat{\mathcal{X}}^{k,\mathrm{est}}_R$ covered & $37\%$ & $86\%$                & $94\%$ \\
+    IoU                                                   & $0.33$   & $0.72$                & $0.75$ \\
+    \midrule
+    outage ($500$ splits)                                 & $0.036$  & $0.036$               & $0.180$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/regions_schemes.pdf}
+  \caption{$k = 3$, $\alpha = 0.01$, the split of Table~\ref{tab:region}: certified region against the estimated reliability
+  set, on the area covered by the evaluation positions. Dark: certified and $\hat p^k \ge p_R$; orange: certified with
+  $\hat p^k < p_R$; light blue: $\hat p^k \ge p_R$ but not certified. The third panel (one third of the samples counted as
+  i.i.d.) is a scheme that was tested and dropped (outage up to $0.10$).}
+  \label{fig:regions}
+\end{figure}
+
+Thinning is conservative: with $n = 270$ it certifies only one end of the road and covers about a third of the estimated
+reliability set. The effective sample size gives a region close to the estimated set ($\mathrm{IoU} = 0.72$, $86\%$ of it
+covered) with the same outage as thinning. Treating all samples as i.i.d.\ enlarges the region only slightly, at the price
+of an outage well above $\delta$. In all cases the mean of $\hat p^k$ inside the region is above $p_R$, but a few percent of
+the positions in the region have $\hat p^k < p_R$: as in \eqref{eq:avgrel}, the false-inclusion loss controls the failures
+averaged over the region, not at every position. At $\alpha = 0.01$ these positions lie at the edge of the region. For larger
+$\alpha$ the region also takes in thin bands across the road ($x_1 \approx 0.38$ and $0.8$), where the best beam changes from
+pass to pass and the network is overconfident ($\pi^3 \approx 0.81$ against a success rate of $0.63$--$0.73$).
+
+% ============================================================================
+\section{Adaptive number of beams}\label{sec:adaptive}
+
+\subsection{Method}\label{sec:ad_method}
+A fixed $k$ leaves the positions outside $\XRhat$ to the full sweep, although most of them would be served by a somewhat
+larger set. With the grid $\mathcal{K} = \{1, 2, \dots, 32\}$ and one threshold $\lambda$ shared by all $k$, each position
+sweeps the smallest set it is trusted with,
+\begin{equation}
+  \hat k_\lambda(x) = \min\big\{k \in \mathcal{K} : x \in \XRhat(\lambda)\big\}
+                  = \min\big\{k \in \mathcal{K} : \pi^k(x) \geq 1 - \lambda\big\},
+  \label{eq:khat}
+\end{equation}
+and the full sweep ($64$ beams) if there is none. The false-inclusion loss becomes
+\begin{equation}
+  \lad(x, Y; \lambda) = p_R\, \I\{\hat k_\lambda(x) \in \mathcal{K}\}\,\big(1 - Y^{\hat k_\lambda(x)}\big),
+  \label{eq:lad}
+\end{equation}
+whose risk is $p_R\, \P(X \text{ is trusted and } b^\star \text{ is not among the } \hat k_\lambda(X) \text{ beams swept})$.
+
+\begin{proposition}
+$\lad(x, Y; \lambda)$ is non-decreasing in $\lambda$. Hence LTT with fixed-sequence testing applied to $\lad$ at levels $\alpha$
+and $\delta$ gives $\P_{\Dcal}\big(\E[\lad(X, Y; \hat\lambda)] \le \alpha\big) \ge 1 - \delta$.
+\end{proposition}
+\begin{proof}
+As $\lambda$ grows, the set $\{k : \pi^k(x) \ge 1 - \lambda\}$ grows, so $\I\{\hat k_\lambda(x) \in \mathcal{K}\}$ is non-decreasing
+and $\hat k_\lambda(x)$ is non-increasing. Since the sets $\mathrm{Top}\text{-}k$ are nested, $Y^k$ is non-decreasing in $k$,
+so $1 - Y^{\hat k_\lambda(x)}$ is non-decreasing in $\lambda$. The product of two non-negative non-decreasing functions is
+non-decreasing, and fixed-sequence testing of a monotone loss is valid~\cite{angelopoulos2021ltt}.
+\end{proof}
+No correction for the number of sets in $\mathcal{K}$ is needed. One threshold $\lambda_k$ per $k$ is also valid, with each $k$
+tested at $\alpha/|\mathcal{K}|$ and $\delta/|\mathcal{K}|$ (since $\lad \le \sum_k \lFI(\cdot; \lambda_k)$), but much more
+conservative: with $\mathcal{K} = \{1, 2, 3, 5, 7, 10\}$ it swept about $49$ beams at $\alpha = 0.05$, more than a fixed $k$.
+
+\paragraph{Choice of $\alpha$.} Trusting a share $c$ of the positions at a reliability close to $p_R$ costs a risk of about
+$p_R\, c\, (1 - p_R)$, so $\alpha \approx 0.05$ is needed to trust almost every position, whereas $\alpha = 0.01$ trusts only a
+small part of the road. When almost every position is trusted, \eqref{eq:avgrel} reads
+$\P(b^\star \text{ swept}) \ge 1 - \alpha/p_R$: $94.4\%$ at $\alpha = 0.05$.
+
+\paragraph{Calibration.} Thinning and the effective sample size are applied to $\lad$. The softmax is very confident
+($\pi^{10} \ge 0.9975$ at about a third of the positions), so the grid $\Lambda$ is completed by $30$ log-spaced values in
+$[10^{-6}, 0.0025]$. $h_0$ and $\deff$ are estimated on the beam-validation passes at the $\lambda$ whose beam-validation risk
+is close to the level $\alpha$ being tested: $\deff(\alpha)$ is the largest design effect over the $\lambda$ with risk within a
+factor $2$ of $\alpha$ and the nearest $\lambda$ on each side of it. For $\lad$ the loss is strongly correlated along a pass:
+$h_0 = 33$ samples, so thinning keeps $m^\star = 1$ point per pass ($n = 90$), and $\deff = 9.3, 17.6, 30.1, 35.4, 35.4$ for
+$\alpha = 0.01, 0.02, 0.03, 0.05, 0.08$.
+
+\subsection{Results}
+% Numbers: ltt_adaptive_k_fi.ipynb, Section 7 (500 splits), K = 1..32; medians over the splits.
+\begin{table}[H]
+  \centering
+  \caption{Average number of beams swept (median over $500$ splits; full sweep $= 64$) and outage (in brackets) for the
+  adaptive rule \eqref{eq:khat} with $\mathcal{K} = \{1, \dots, 32\}$ and for a fixed $k$; $\delta = 0.1$, $p_R = 0.9$.}
+  \label{tab:adaptive}
+  \begin{tabular}{lcccc}
+    \toprule
+             & \multicolumn{2}{c}{Adaptive $\hat k$} & Fixed $k = 3$ & Fixed $k = 5$ \\
+    $\alpha$ & Thinning & Eff.\ sample size & Eff.\ sample size & Eff.\ sample size \\
+    \midrule
+    0.01 & $64$ ($0$)        & $58.8$ ($0.012$) & $58.8$ ($0.024$) & $57.1$ ($0.014$) \\
+    0.02 & $64$ ($0$)        & $29.6$ ($0.018$) & $51.3$ ($0.022$) & $50.9$ ($0.008$) \\
+    0.03 & $21.3$ ($0.042$)  & $27.1$ ($0.006$) & $49.3$ ($0.012$) & $47.0$ ($0.008$) \\
+    0.05 & $13.7$ ($0.046$)  & $14.1$ ($0.002$) & $45.0$ ($0.022$) & $41.0$ ($0.008$) \\
+    0.08 & $9.9$ ($0.040$)   & $10.6$ ($0.004$) & $39.4$ ($0.024$) & $33.2$ ($0.008$) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{figures/adaptive_beams.pdf}
+  \caption{Median number of beams swept against $\alpha$, $500$ splits, for the adaptive rule and fixed $k = 3, 5$, with each
+  calibration scheme (maximum outage over $\alpha$ in the legend). The last two panels are invalid schemes: all samples as
+  i.i.d., and i.i.d.\ draws from the calibration samples (Section~\ref{sec:samples}).}
+  \label{fig:adbeams}
+\end{figure}
+
+\begin{itemize}
+  \item At $\alpha = 0.05$ the adaptive rule sweeps about $14$ beams per position, against $41$ for $k = 5$ and $45$ for
+        $k = 3$, and trusts almost every position ($99.9\%$). Both calibration schemes keep the outage below $\delta$.
+  \item Thinning and the effective sample size give a similar number of beams for $\alpha \ge 0.03$: with $\deff \approx 30$
+        the effective size of the $\approx 4100$ calibration samples is about $120$, close to the $90$ thinned points. At
+        $\alpha \le 0.02$ thinning certifies nothing, as predicted by \eqref{eq:alphamin} with $n = 90$.
+  \item With all samples counted as i.i.d.\ the outage is $0.24$--$0.36$.
+  \item Going up to $k = 32$ is what reduces the number of beams: with $k \le 10$ a large share of the positions is still left
+        to the full sweep.
+\end{itemize}
+
+\paragraph{Comparison with the ideal rule.} The ideal rule uses the success probabilities instead of the softmax,
+$k^\star(x) = \min\{k \in \mathcal{K} : p^k(x) \geq p_R\}$. We estimate it with \eqref{eq:pknn} applied to every $k$ (the estimate
+is non-decreasing in $k$, since the $Y^k$ are nested). On the split of Table~\ref{tab:region}, at $\alpha = 0.05$ with the
+effective sample size, the estimated $k^\star$ requires $7.2$ beams on average and the adaptive rule $12.1$; $99.9\%$ of the
+positions are trusted, the mean of $\hat p^{\hat k}$ over them is $0.97$, and $4.2\%$ of the positions receive fewer beams
+than the estimated $k^\star$ (against $15$--$16\%$ for fixed $k = 3$ or $5$, which also sweep $64$ beams elsewhere). The excess
+comes from the score (Figure~\ref{fig:admap}): $\hat k_\lambda(x)$ changes mainly along the road, following the confidence of
+the network, while $k^\star$ varies also across it; in particular the far lane needs more beams.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/adaptive_k_map.pdf}
+  \caption{Number of beams swept at each position, $\alpha = 0.05$, effective sample size, the split of
+  Table~\ref{tab:region}. Left: the ideal $k^\star$ estimated by $K$-NN on the evaluation passes (not certified). Right: the
+  certified adaptive rule.}
+  \label{fig:admap}
+\end{figure}
+
+% ============================================================================
+\section{Calibrating on samples instead of passes}\label{sec:samples}
+A tempting alternative ignores the passes: draw $N_{\mathrm{cal}}$ points with replacement from the calibration samples. These
+points are exactly i.i.d.\ from the empirical distribution of the calibration samples, so LTT certifies the risk under
+that distribution. This was checked in two ways:
+\begin{itemize}
+  \item \textbf{Within the data}, taking the whole reliability pool as the population: the risk is then known exactly, and
+        the outage over $500$ draws is at most $0.07$ for $k = 3$ and at most $0.022$ for the adaptive rule. The certificate is
+        correct for the samples it is drawn from.
+  \item \textbf{On new vehicles}, calibrating on the samples of $90$ passes and evaluating on the other $93$: the outage is
+        $0.16$--$0.22$ for $k = 3$ and $0.28$--$0.36$ for the adaptive rule.
+\end{itemize}
+The calibration samples are a sample of passes, not of independent positions: their empirical distribution differs from
+$P_X$ by the variability between passes, which the draws with replacement do not see. Resampling makes the points
+i.i.d.\ but does not add information, and the guarantee does not transfer to new users. The passes must be the unit of the
+calibration data, as in Section~\ref{sec:passes}.
+
+% ============================================================================
+\input{synthetic_section}
+
+% ============================================================================
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Which scheme.} The effective sample size is the main scheme: it uses all samples and certifies regions close to
+the estimated reliability set, with outage below $\delta$ in all our experiments. Thinning is the only scheme with an i.i.d.\
+argument (exact for $m = 1$), at the price of smaller regions at small $\alpha$. Counting all samples as i.i.d., or
+resampling them, gives outages above $\delta$.
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item The effective sample size matches the variance of the empirical risk but is not an exact i.i.d.\ argument, and its
+        validity depends on $\deff$. $\deff$ is estimated on only $12$ beam-validation passes; when the beam-validation risk
+        jumps across the level $\alpha$ the estimate is unstable, which is why the adaptive rule uses the largest design effect
+        near $\alpha$. A larger set of passes set aside for this purpose would make $\neff$ more reliable and less conservative
+        (on the calibration passes $\deff$ is about half to three quarters of the beam-validation value).
+  \item The guarantee bounds the failures averaged over the region \eqref{eq:avgrel}, not at every position; a pointwise
+        statement would need a different loss.
+  \item The estimate \eqref{eq:pknn} of the reliability set is not certified: it assumes that $p^k$ is smooth at the scale
+        of $0.2$~m.
+  \item The results are for one beam-train/beam-validation split (seed $18$) and one network; the calibration and evaluation
+        splits are random, the network is not.
+  \item The regions can only be as good as the score: the softmax of the network is overconfident in places (bands across
+        the road for $k = 3$) and depends mostly on the position along the road.
+\end{itemize}
+
+\section{Conclusions}
+With the passes as the unit of the calibration data, LTT certifies regions where a reduced sweep can be trusted, with an
+outage below $\delta$ on new vehicles; ignoring the dependence within a pass breaks the guarantee for a small gain in size.
+For $k = 3$ the effective sample size certifies, at $\alpha = 0.01$, a region that covers $86\%$ of the estimated reliability
+set. Letting each position use the smallest $k \le 32$ it is trusted with, with one shared threshold, reduces the average
+sweep from $41$--$45$ to about $14$ beams at $\alpha = 0.05$, about twice the number required by the ideal rule.
+
+\appendix
+\section{Reproducibility}
+\begin{itemize}
+  \item \texttt{reliability/ltt\_k3\_fi\_thinning.ipynb}: $k = 3$, Sections~\ref{sec:passes}--\ref{sec:res_k3}
+        (Tables~\ref{tab:sizes}--\ref{tab:region}, Figures~\ref{fig:acf}--\ref{fig:regions}).
+  \item \texttt{reliability/ltt\_adaptive\_k\_fi.ipynb}: adaptive rule, Section~\ref{sec:adaptive}, and the draws on samples
+        of Section~\ref{sec:samples} (grid set by the environment variable \texttt{LTT\_KGRID}, default $1..32$).
+  \item \texttt{reliability/ltt\_k3\_fi\_bootstrap.ipynb}: draws on samples for $k = 3$, Section~\ref{sec:samples}.
+  \item Seeds: beam split and network $18$; the $500$ splits use seed $18 + 2$; the split of Table~\ref{tab:region} seed
+        $18 + 100$.
+\end{itemize}
+
+% ----------------------------------------------------------------------------
+% If the Overleaf project has a .bib file with these keys, replace this list by \bibliography{...}.
+\begin{thebibliography}{9}
+\bibitem{dette2026trustworthydecisionsreliabilityset}
+  H.~Dette, Liu, Yu (2026). Reliability sets for trustworthy decisions. % TODO: complete authors and title from the .bib
+\bibitem{morais2023}
+  J.~Morais, A.~Behboodi, H.~Pezeshki and A.~Alkhateeb (2023). Position-aided beam prediction in the real world: how
+  useful GPS locations actually are? \emph{IEEE International Conference on Communications (ICC)}.
+\bibitem{deepsense6g}
+  A.~Alkhateeb et al.\ (2023). DeepSense 6G: a large-scale real-world multi-modal sensing and communication dataset.
+  \emph{IEEE Communications Magazine}.
+\bibitem{angelopoulos2021ltt}
+  A.~N.~Angelopoulos, S.~Bates, E.~J.~Cand\`es, M.~I.~Jordan and L.~Lei. Learn then Test: calibrating predictive algorithms
+  to achieve risk control. arXiv:2110.01052.
+\bibitem{bates2021rcps}
+  S.~Bates, A.~Angelopoulos, L.~Lei, J.~Malik and M.~I.~Jordan (2021). Distribution-free, risk-controlling prediction sets.
+  \emph{Journal of the ACM} 68(6).
+\bibitem{hoeffding1963}
+  W.~Hoeffding (1963). Probability inequalities for sums of bounded random variables. \emph{Journal of the American
+  Statistical Association} 58, 13--30.
+\bibitem{bentkus2004}
+  V.~Bentkus (2004). On Hoeffding's inequalities. \emph{The Annals of Probability} 32(2), 1650--1673.
+\bibitem{kish1965}
+  L.~Kish (1965). \emph{Survey Sampling}. Wiley.
+\end{thebibliography}
+
+\end{document}

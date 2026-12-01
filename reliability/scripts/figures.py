@@ -1,0 +1,125 @@
+"""Figures of the power-map subsection that are not made by a notebook.
+
+    python figures.py conf_vs_dist   report/figures/powermap_conf_vs_dist.png    (fig:conf_vs_dist)
+    python figures.py sigma_sweep    report/figures/powermap_sigma_sweep.png     (fig:sigma_sweep; needs run_ltt_seeds.py sweep)
+    python figures.py p3_hist        DATA/figures_overview_gauss/5_p3_hist.png  (histogram of p^3 over the users, draft)
+    python figures.py all
+"""
+import os
+import sys
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from common import DATA, P_R, REPORT_FIG, folder
+
+
+def conf_vs_dist(out=os.path.join(REPORT_FIG, 'powermap_conf_vs_dist.png')):
+    """Top-3 accuracy p^3 and confidence pi^3 against the distance from the BS, mean over the evaluation points in 15 m bands."""
+    e = np.array([0, 15, 30, 45, 60, 75, 90, 112]); mid = (e[:-1] + e[1:]) / 2
+    fig, axs = plt.subplots(2, 2, figsize=(10, 6.6), sharex=True, sharey=True)
+    for r, (noise, rowname) in enumerate(((True, 'noise at 15 dB'), (False, 'no noise'))):
+        for c, sig in enumerate((40, 25)):
+            ax, f = axs[r, c], folder(sig, 0, noise)
+            t, ev = np.load(os.path.join(DATA, f, 'truth.npz')), np.load(os.path.join(DATA, f, 'eval.npz'))
+            b = np.digitize(np.hypot(*(ev['x'] - t['bs'][:2]).T), e[1:-1])
+            p = np.array([ev['pk'][b == i, 2].mean() for i in range(len(mid))])
+            pi = np.array([ev['pik'][b == i, 2].mean() for i in range(len(mid))])
+            ax.fill_between(mid, p, pi, where=pi >= p, interpolate=True, color='#d62728', alpha=.18, lw=0, label=r'$\pi^3 > p^3$ (over-confident)')
+            ax.fill_between(mid, p, pi, where=pi < p, interpolate=True, color='#1f77b4', alpha=.18, lw=0, label=r'$\pi^3 < p^3$ (under-confident)')
+            ax.plot(mid, p, '-o', color='k', ms=4, label=r'$p^3$: true top-3 accuracy')
+            ax.plot(mid, pi, '--s', color='#7f7f7f', ms=4, label=r'$\pi^3$: confidence of the network')
+            ax.axvline(sig, color='k', ls=':', lw=1); ax.text(sig + 1.5, 0.03, rf'$\sigma = {sig}$ m', fontsize=9)
+            ax.set_title(rf'$\sigma = {sig}$ m, {rowname}', fontsize=11); ax.set_xlim(0, 112); ax.set_ylim(0, 1.02); ax.grid(alpha=.3)
+            if r == 1: ax.set_xlabel('distance from the BS (m)')
+            if c == 0: ax.set_ylabel('mean over the users')
+    h, l = axs[0, 1].get_legend_handles_labels(); fig.legend(h, l, loc='lower center', ncol=4, fontsize=9, frameon=False)
+    plt.tight_layout(rect=(0, 0.045, 1, 1)); fig.savefig(out, dpi=200); print('saved', out)
+
+
+def sigma_sweep(src=os.path.join(DATA, 'seeds', 'sigma_sweep', 'sigma_sweep_all_eval.csv'),
+                out=os.path.join(REPORT_FIG, 'powermap_sigma_sweep.png')):
+    agg = pd.read_csv(src).drop(columns='seed').groupby('sigma').agg(['mean', 'std'])
+    lab = [f'{int(v)}' if np.isfinite(v) else 'unif.' for v in agg.index.values]; xs = np.arange(len(lab))
+    plt.rcParams.update({'font.size': 10})
+    panels = [
+        ('(a) the network', '', [('mean p3 near BS', 'mean $p^3$, within $25$ m of the BS'), ('mean p3 other', 'mean $p^3$, elsewhere'),
+                                 ('X_R', r'$P_X(\mathcal{X}_R^3)$')]),
+        ('(b) the score $\\pi^3$', '', [('Spearman cells', 'Spearman corr. of $\\pi^3$ and $p^3$'),
+                                         ('plug-in false share', 'false share of the plug-in region'), ('best IoU', 'best IoU of any threshold')]),
+        ('(c) LTT-FST on $\\ell_{FI}$, $\\alpha = 0.03$', '', [('LTT-FST size', 'size of the region'), ('LTT-FST IoU', 'IoU with $\\mathcal{X}_R^3$'),
+                                                               ('LTT-FST outage', 'outage')]),
+        ('(d) failure rate inside the LTT region', '', [('fail rate in region, within 25 m', 'within $25$ m of the BS'),
+                                                        ('fail rate in region, beyond 75 m', 'beyond $75$ m')]),
+        ('(e) adaptive number of beams', 'beams per user', [('adaptive: ideal beams', 'ideal $k^\\star$'), ('adaptive: LTT beams', 'LTT-FST, adaptive'),
+                                                            ('fixed k=5: LTT beams', 'LTT-FST, fixed $k = 5$')]),
+    ]
+    fig, axs = plt.subplots(2, 3, figsize=(15, 8), constrained_layout=True)
+    for ax, (title, yl, cols) in zip(axs.flat, panels):
+        for col, name in cols:
+            ax.errorbar(xs, agg[(col, 'mean')], yerr=agg[(col, 'std')], marker='o', capsize=3, label=name)
+        ax.axvspan(0.5, 1.5, color='0.92', zorder=0)
+        ax.set_xticks(xs); ax.set_xticklabels(lab); ax.set_xlabel(r'$\sigma$ of the training density (m)')
+        ax.set_title(title); ax.set_ylabel(yl); ax.grid(alpha=0.3); ax.legend(fontsize=8)
+    axs[1, 2].axis('off')
+    axs[1, 2].text(0.02, 0.55, 'Noise at $15$ dB, $k = 3$, $5$ trainings per $\\sigma$\n(mean $\\pm$ standard deviation).\n'
+                   'unif.: uniform training density.\nGrey band: $\\sigma = 25$ m, used in the results.', fontsize=11, va='center')
+    fig.savefig(out, dpi=200); print('saved', out)
+
+
+def p3_hist(out=os.path.join(DATA, 'figures_overview_gauss', '5_p3_hist.png')):
+    names = {False: 'cars only (no noise)', True: 'cars + noise (15 dB)'}
+    fig, ax = plt.subplots(1, 2, figsize=(13, 3.8), sharey=True, constrained_layout=True)
+    for a, (noise, col) in zip(ax, ((False, 'C0'), (True, 'C1'))):
+        p = np.load(os.path.join(DATA, folder(25, 0, noise), 'eval.npz'))['pk'][:, 2].astype(float)
+        a.hist(p, bins=np.linspace(0, 1, 21), weights=np.ones_like(p) / len(p), color=col, edgecolor='w')
+        a.axvline(P_R, color='k', ls='--'); a.set_title(names[noise]); a.set_xlabel('$p^3(x)$')
+        a.text(0.30, 0.95, f'mean {p.mean():.2f}\n$0.05 < p^3 < 0.95$: {np.mean((p > .05) & (p < .95)):.0%}\n'
+               f'$p^3 = 0$: {np.mean(p <= 1e-9):.0%},  $p^3 = 1$: {np.mean(p >= 1 - 1e-6):.0%}\n'
+               f'$X_R^3$ ($p^3 \\geq 0.9$): {np.mean(p >= P_R - 1e-6):.0%}', transform=a.transAxes, va='top', bbox=dict(fc='w', ec='0.7'))
+    ax[0].set_ylabel('share of the users'); fig.savefig(out, dpi=150); print('saved', out)
+
+
+def train_density(out=os.path.join(REPORT_FIG, 'powermap_train_density.png')):
+    """Two rows, sigma = 40 m (top) and 25 m (bottom), noise at 15 dB: training positions, p^3 at the cell centres with X_R^3 (red
+    dots; share of P_X from the evaluation points), and on the right the ceiling (top) and the change of p^3 from 40 to 25 m."""
+    from matplotlib.gridspec import GridSpec
+    runs = {sg: folder(sg, 0, True) for sg in (40, 25)}
+    T = {sg: np.load(os.path.join(DATA, f, 'truth.npz')) for sg, f in runs.items()}
+    X = {sg: np.load(os.path.join(DATA, f, 'train.npz'))['x_tr'] for sg, f in runs.items()}
+    XR_share = {sg: np.mean(np.load(os.path.join(DATA, f, 'eval.npz'))['pk'][:, 2] >= P_R - 1e-6) for sg, f in runs.items()}
+    cells, bs, cell = T[25]['cells'], T[25]['bs'][:2], float(T[25]['cell'])
+    ext = (cells[:, 0].min() - cell / 2, cells[:, 0].max() + cell / 2, cells[:, 1].min() - cell / 2, cells[:, 1].max() + cell / 2)
+    ceiling = np.cumsum(-np.sort(-T[25]['q'].astype(float), 1), 1)[:, 2]
+    fig = plt.figure(figsize=(18, 7.6))
+    gs = GridSpec(2, 6, figure=fig, width_ratios=[1, 1, 0.05, 0.12, 1, 0.05], wspace=0.06, hspace=0.12)
+
+    def frame(ax, sg):
+        ax.add_patch(plt.Circle(bs, sg, fill=False, ec='orange', lw=1.5, ls='--'))
+        ax.plot(*bs, 'w^', ms=9, mec='k'); ax.set_aspect('equal'); ax.set_xlim(ext[:2]); ax.set_ylim(ext[2:])
+        ax.set_xticks([]); ax.set_yticks([])
+
+    for r, sg in enumerate((40, 25)):
+        a = fig.add_subplot(gs[r, 0]); a.scatter(*X[sg].T, s=1.5, c='k', alpha=0.45); frame(a, sg)
+        a.set_title(rf'Gaussian, $\sigma = {sg}$ m: the {len(X[sg]):,} training positions')
+        a = fig.add_subplot(gs[r, 1]); p3 = T[sg]['pk'][:, 2].astype(float)
+        im = a.scatter(*cells.T, c=p3, cmap='viridis', vmin=0, vmax=1, s=5, marker='s')
+        xr = p3 >= P_R - 1e-6; a.scatter(*cells[xr].T, s=1.2, c='red'); frame(a, sg)
+        a.set_title(rf'Gaussian, $\sigma = {sg}$ m: $p^3$; red: $X_R^3$ ({XR_share[sg]:.0%} of $P_X$)')
+    cb = fig.colorbar(im, cax=fig.add_subplot(gs[:, 2])); cb.set_label('$p^3$')
+    a = fig.add_subplot(gs[0, 4]); im = a.scatter(*cells.T, c=ceiling, cmap='viridis', vmin=0, vmax=1, s=5, marker='s'); frame(a, 40)
+    a.set_title('ceiling: best possible top-3 success'); fig.colorbar(im, cax=fig.add_subplot(gs[0, 5])).set_label('best top-3')
+    a = fig.add_subplot(gs[1, 4]); dp = T[25]['pk'][:, 2].astype(float) - T[40]['pk'][:, 2].astype(float)
+    im = a.scatter(*cells.T, c=dp, cmap='RdBu', vmin=-0.6, vmax=0.6, s=5, marker='s'); frame(a, 25)
+    a.set_title(r'change of $p^3$: $\sigma = 25$ m $-$ $\sigma = 40$ m')
+    fig.colorbar(im, cax=fig.add_subplot(gs[1, 5])).set_label('change of $p^3$')
+    fig.savefig(out, dpi=200, bbox_inches='tight'); print('saved', out)
+
+
+if __name__ == '__main__':
+    todo = {'conf_vs_dist': conf_vs_dist, 'sigma_sweep': sigma_sweep, 'p3_hist': p3_hist, 'train_density': train_density}
+    for k in (todo if sys.argv[1] == 'all' else [sys.argv[1]]):
+        todo[k]()

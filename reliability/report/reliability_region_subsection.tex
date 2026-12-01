@@ -1,0 +1,314 @@
+% Replaces the draft "\subsection{reliability region}" of the report (Section "Solution"). Uses the report's
+% notation and labels: \XR, \XRhat, \E, \P, \I, \Dcal; eq:XR, eq:risk, eq:RFI, eq:pac, risk_lambda, surrloss,
+% upper_bound, prop:fi_bound. Figures in figures/ (\graphicspath{{figures/}}).
+% Numbers: reliability/ltt_synthetic_deepmimo_k3.ipynb (k = 3) and ltt_synthetic_deepmimo.ipynb (k = 5), Sections 6, 9, 10;
+% C on the real data: K-NN p_hat (K = 50) on the evaluation passes of the split of Table 5 of the technical report (ltt_k3_fi_thinning.ipynb, Section 7).
+
+\subsection{Reliability region on a synthetic dataset}\label{sec:synthetic}
+
+We want to choose $\lambda$ so that the estimate $\XRhat^k(\lambda)$ of~\eqref{risk_lambda} approximates the reliability set
+$\XR^k$ of~\eqref{eq:XR}, that is, so that the risk $\mathcal{R}^k(\XRhat^k(\lambda))$ of~\eqref{eq:risk} is small. On real data
+neither $p^k$ nor $\XR^k$ is known, so neither the risk nor the quality of the estimate can be measured. We therefore build
+a synthetic dataset in which both are known.
+
+\paragraph{Ray tracing.} The scene is the DeepMIMO scenario \texttt{asu\_campus\_3p5}~\cite{alkhateeb2019deepmimo}: a
+$410 \times 320$\,m area of a university campus with $36$ buildings (ITU concrete), ray traced by DeepMIMO with Wireless InSite~3.3 at
+$3.5$\,GHz. One base station (BS) is at a height of $22$\,m; the receivers are on a $1$\,m grid at a height of $1.5$\,m. The ray
+tracer launches $259{,}200$ rays from the BS and follows up to $6$ reflections, $1$ diffraction and diffuse scattering. Of the
+$131{,}931$ grid points, $85{,}157$ receive at least one path (the others are inside buildings), and $31\%$ of these have a
+line-of-sight (LoS) path. For every receiver $z$ the scenario stores its strongest paths ($10$ at most), each with
+\begin{itemize}
+  \item its received power and phase, giving the complex gain $\alpha_p(z)$;
+  \item its angles of departure at the BS (azimuth and elevation), giving the unit direction $d_p(z)$;
+  \item its interactions (none for the LoS path; reflections, diffractions, scattering otherwise).
+\end{itemize}
+The ray tracing is deterministic and is run once: all that follows works on these tables.
+
+\paragraph{Array, codebook and channel.} The BS has a uniform linear array of $N = 16$ elements at half-wavelength spacing, in
+the horizontal plane, with its axis $e$ perpendicular to the direction from the BS to the centre of the area (the array faces the
+campus). A path leaving in the direction $d_p$ has direction cosine $u_p = d_p^{\mathsf T} e \in [-1, 1]$ and array response
+$a(u_p)_n = e^{\,j\pi n u_p}$, $n = 0, \dots, N - 1$, so that the narrowband channel of receiver $z$ is
+\begin{equation}\label{eq:syn_channel}
+  h(z) = \sum_p \alpha_p(z)\, a\bigl(u_p(z)\bigr) \in \mathbb{C}^{N}.
+\end{equation}
+The codebook $\mathcal{F}$ has $M = 64$ beams, an oversampled DFT codebook,
+\[
+  f_m[n] = \tfrac{1}{\sqrt{N}}\, e^{\,j\pi n u_m}, \qquad u_m = -1 + \tfrac{2m + 1}{M}, \qquad m = 0, \dots, M - 1,
+\]
+and the output of beam $m$ is $f_m^{\mathsf H} h(z)$. We checked both against DeepMIMO's own routines: the codebook coincides with
+its steering vectors at the same angles, and with its channels for the same array the deterministic best beam is the same for
+$91.5\%$ of the receivers and differs by at most one beam for $99.8\%$ (ties between neighbouring beams).
+
+\paragraph{Positions.} The positions $x \in \mathbb{R}^2$ are the GPS positions reported by the users and the input of the
+network. They are drawn i.i.d.\ from a density $P_X$ restricted to the free area of the scene (within $0.8$\,m of a receiver with
+paths, so not inside a building): a mixture of four isotropic Gaussian clusters, with standard deviations $8$--$12$\,m and weights
+$0.25$, $0.2$, $0.2$, $0.1$, and a uniform background over the area with weight $0.25$.
+
+\paragraph{One draw.} The ray tracing is deterministic, so at a fixed receiver the best beam would always be the same. The
+randomness of a real measurement is added, independently at every draw, by Algorithm~\ref{alg:syn_draw}.
+\begin{algorithm}[H]
+\caption{One draw of the best beam at a reported position $x$}\label{alg:syn_draw}
+\KwIn{reported position $x$; ray-traced paths $\{\alpha_p(z), u_p(z)\}$ of every receiver $z$; noise level $N_0$}
+\emph{GPS error:} $z \leftarrow$ the receiver nearest to $x + \varepsilon$, \quad $\varepsilon \sim \mathcal{N}(0, \sigma^2 I_2)$, $\sigma = 1$\,m\;
+\emph{Fading:} $\alpha_p \leftarrow \alpha_p(z)\, e^{\,j\phi_p}$, \quad $\phi_p \sim \mathcal{U}[0, 2\pi)$ independently for every path\;
+\emph{Blockage:} $\alpha_p \leftarrow 10^{-20/20}\, \alpha_p$ with probability $0.3$ for the LoS path and $0.1$ for every other path, independently\;
+$h \leftarrow \sum_p \alpha_p\, a\bigl(u_p(z)\bigr)$\;
+\emph{Noise:} $r_m \leftarrow f_m^{\mathsf H} h + w_m$, \quad $w_m \sim \mathcal{CN}(0, N_0)$ independently, $m = 0, \dots, M - 1$\;
+\KwOut{the measured best beam $b^\star = \arg\max_m |r_m|^2$}
+\end{algorithm}
+The fading models the phase changes due to movements of a fraction of a wavelength, the blockage the attenuation by cars and
+people, and the noise the measurement of the beam powers. $N_0$ is set so that the median best-beam signal-to-noise ratio of the
+deterministic channels~\eqref{eq:syn_channel} over the receivers is $15$\,dB. A labelled point is a pair $(x, b^\star)$; points
+drawn with independent $x$ and independent randomness are i.i.d.
+
+\paragraph{The truth.} After training, the network gives at every $x$ its top-$k$ set $B^k(x)$ and the label of a draw is
+$Y^k = \I\{b^\star \in B^k(x)\}$. Its success probability is estimated by repeating Algorithm~\ref{alg:syn_draw} $R$ times at the
+same $x$,
+\[
+  p^k(x) \approx \frac{1}{R} \sum_{r = 1}^{R} \I\bigl\{b^\star_r(x) \in B^k(x)\bigr\},
+\]
+with a Monte Carlo error of at most $\sqrt{p_R(1 - p_R)/R}$ near $p_R$; then $\XR^k = \{x : p^k(x) \ge p_R\}$. Three sets of points are
+generated:
+\begin{itemize}
+  \item the \emph{pool}: $20{,}000$ points from $P_X$ with one draw each, the labelled data of the procedure below;
+  \item the \emph{evaluation points}: $2{,}000$ points from $P_X$ with $R = 1{,}000$ draws each (Monte Carlo error at most $0.009$),
+        which give $p^k$, the true set $\XR^k$ and the risk $\mathcal{R}^k$ of any region, as averages over these points;
+  \item a $2$\,m \emph{grid} of the campus with $R = 400$ draws per point, weighted by the density of $P_X$, used for the maps.
+\end{itemize}
+Without the added randomness, $p^k(x) \in \{0, 1\}$ at every position. With it, $p^k$ lies strictly between $0.05$ and $0.95$ for
+$73\%$ ($k = 3$) and $71\%$ ($k = 5$) of $P_X$, and equals $0$ or $1$ for less than $1.5\%$. Fading alone would not suffice: it
+leaves $p^k = 1$ at $13$--$17\%$ of $P_X$, mostly LoS positions with one dominant path. The same randomness gives the constant
+$C^k \approx 0.04$ of~\eqref{eq:surr_gap} below. Generating the three sets takes about two minutes on a laptop CPU, since no new
+ray tracing is needed.
+
+\paragraph{The task is harder than on the real data.} The added randomness limits what any predictor can achieve. The
+best possible top-$k$ set at each position (the $k$ beams that are most often best over the $1{,}000$ draws) succeeds on
+average with probability $0.37$, $0.64$ and $0.74$ for $k = 1, 3, 5$. The network reaches $0.32$, $0.58$ and $0.67$, close to
+this ceiling; on the real data it reaches $0.38$, $0.68$ and $0.82$. The true reliability set covers $P_X(\XR^3) = 0.25$ and
+$P_X(\XR^5) = 0.41$. Its shape is also more complex than on a single road: non-line-of-sight areas, reflections and beam
+edges give $p^k$ thin streaks and sharp boundaries.
+
+\paragraph{Procedure.} $20{,}000$ labelled points (one draw each) are split into beam data (beam-train $30\%$, beam-val $10\%$),
+on which the neural network is trained, and reliability data ($60\%$), from which $500$ calibration sets $\Dcal$ of
+$n = 2{,}000$ points are drawn. On each calibration set we choose $\hat\lambda$, and evaluate $\XRhat^k(\hat\lambda)$ against the
+truth: the risk $\mathcal{R}^k$, its false-inclusion part $\mathrm{R}_{\mathrm{FI}}^k$, and the map. We compare
+\begin{itemize}
+  \item LTT~\cite{angelopoulos2022learntestcalibratingpredictive} on the surrogate loss $\bar\ell$ of
+        Definition~\ref{surrloss}, with fixed-sequence testing (FST) along an order fixed on beam-val (Algorithm~\ref{alg:fst_surr});
+  \item LTT on the surrogate false-inclusion loss $\bar\ell_{\mathrm{FI}}$, which is non-decreasing in $\lambda$, with FST from $\lambda = 0$;
+  \item Naive, for each of the two losses: the largest $\lambda$ whose empirical risk on $\Dcal$ is at most $\alpha$ (no test, no
+        guarantee).
+\end{itemize}
+As a reference we also give the oracle $\lambda^\star = \arg\min_\lambda \mathcal{R}^k(\XRhat^k(\lambda))$, which needs the truth. We report
+$k = 3$ and $k = 5$, with $p_R = 0.9$ and $\delta = 0.1$, on the grid $\lambda \in \{0, 0.0025, \dots, 0.7\}$, with Hoeffding--Bentkus
+p-values for the null hypotheses $H_\lambda: \E[\bar\ell(\lambda)] > \alpha$ (losses rescaled by $p_R$).
+
+\paragraph{Fixed-sequence testing for $\bar\ell$.} The surrogate risk is U-shaped in $\lambda$ (Figure~\ref{fig:synthetic_risk}): small
+regions exclude many reliable positions, large ones include unreliable ones. FST from $\lambda = 0$ would stop at once, since
+$\E[\bar\ell(0)] = (1 - p_R)\P(Y^k = 1)$ is above the usual levels. FST is valid, however, for any order of the hypotheses
+fixed independently of $\Dcal$: if $\lambda_m$ is the first value in the order with $H_{\lambda_m}$ true, a false certification requires
+rejecting $H_{\lambda_m}$, which happens with probability at most $\delta$; no monotonicity and no correction for the number of
+tests are needed. We order the grid upward from the minimiser of the surrogate risk on beam-val, which follows the rising
+branch where the largest $\lambda$ with risk at most $\alpha$ lies. For $\bar\ell_{\mathrm{FI}}$ the same procedure starts at $\lambda = 0$.
+\begin{algorithm}[H]
+\caption{LTT with fixed-sequence testing for the surrogate loss $\bar\ell$}\label{alg:fst_surr}
+\KwIn{grid $\lambda_1 < \dots < \lambda_J$; beam-val data; calibration data $\Dcal$ of size $n$; levels $\alpha$, $\delta$}
+On beam-val: $j_{lo} \leftarrow \arg\min_j \frac{1}{n_{\mathrm{val}}}\sum_i \bar\ell(x_i, Y_i^k; \lambda_j)$\;
+\For{$j = j_{lo}, j_{lo} + 1, \dots, J$}{
+  $\hat R_n(\lambda_j) \leftarrow \frac{1}{n} \sum_{i \in \Dcal} \bar\ell(x_i, Y_i^k; \lambda_j)$, \quad
+  $p_j \leftarrow$ Hoeffding--Bentkus p-value of $H_j: \E[\bar\ell(\lambda_j)] > \alpha$\;
+  \lIf{$p_j > \delta$}{\textbf{break}}
+  $\hat\lambda \leftarrow \lambda_j$ \tcp*{certified}
+}
+\KwOut{$\hat\lambda$ (none certified: $\XRhat^k = \emptyset$)}
+\end{algorithm}
+For comparison we also run the usual alternative for a non-monotone loss, a Bonferroni correction over a grid of $10$ values
+of $\lambda$ chosen on beam-val (from the minimiser of the beam-val surrogate risk to the first $\lambda$ where it reaches the largest
+level), each tested at $\delta/10$. It is valid, but much more conservative (Table~\ref{tab:synthetic_risk}).
+
+\paragraph{The surrogate risk is the true risk plus a constant.} The proof of Proposition~\ref{upper_bound} shows more than
+the inequality: $\E[\bar\ell - \ell \mid X = x] = (1 - p_R)\,p^k(x) + (p_R - p^k(x))\,d^k(x)$ does not depend on $\lambda$, so
+\begin{equation}\label{eq:surr_gap}
+  \E\bigl[\bar\ell(x, Y^k; \lambda)\bigr] = \mathcal{R}^k\bigl(\XRhat^k(\lambda)\bigr) + C^k,
+  \qquad
+  C^k = \E\Bigl[\min\bigl\{(1 - p_R)\,p^k(X),\ p_R\bigl(1 - p^k(X)\bigr)\bigr\}\Bigr] \ge 0 ,
+\end{equation}
+where $C^k$ is the surrogate risk of the true set $\XR^k$ (the smallest possible). Two consequences:
+\begin{itemize}
+  \item the $\lambda$ that minimises the surrogate risk is the one that minimises $\mathcal{R}^k$;
+  \item certifying $\E[\bar\ell] \le \alpha$ certifies $\mathcal{R}^k \le \alpha - C^k$, a stronger statement than~\eqref{eq:pac}; conversely, a
+        level $\alpha < C^k$ cannot be certified at all. $C^k$ depends on $p^k$ and is unknown in practice.
+\end{itemize}
+$C^k$ is large when many positions have $p^k$ far from $0$ and $1$, that is, when the label is noisy. On the synthetic data
+$C^3 = 0.042$ and $C^5 = 0.041$, while the true risk of the best region is below $0.01$ (Figure~\ref{fig:synthetic_risk}).
+The false-inclusion bound of Proposition~\ref{prop:fi_bound} is loose in the same way: on these data $\mathrm{R}_{\mathrm{FI}}^k$ is
+between a quarter and a half of $\E[\bar\ell_{\mathrm{FI}}]$ at the levels of Table~\ref{tab:synthetic_risk}.
+On the real data of this report, with $p^3$ estimated by the $K$-nearest-neighbour average of $Y^3$ over the evaluation
+passes ($K = 50$), $C^3 \approx 0.058$: $82\%$ of the positions are outside $\XR^3$, and there the reduced sweep still succeeds
+$60\%$ of the time on average.
+
+\paragraph{The guarantee in terms of the true risk.} By~\eqref{eq:surr_gap}, the event $\E[\bar\ell] \le \alpha$ is the event
+$\mathcal{R}^k \le \alpha - C^k$. LTT on $\bar\ell$ at level $\alpha$ therefore guarantees
+\[
+  \P_{\Dcal}\Bigl(\mathcal{R}^k\bigl(\XRhat^k(\hat\lambda)\bigr) \le \alpha - C^k\Bigr) \ge 1 - \delta ,
+\]
+with the \emph{effective level} $\alpha - C^k$ on the true risk. The outage on the surrogate risk reported below is the outage
+on the true risk at this effective level, and it is this event that a calibration without guarantee violates.
+
+\paragraph{Setting the level of $\bar\ell$.} A level is useful only above $C^k$, which is unknown. We estimate it on beam-val
+alone, before calibration, by the leave-one-out $K$-nearest-neighbour estimate $\hat p^k$ of $Y^k$ ($K = 50$) and
+$\hat C^k = \frac{1}{n_{\mathrm{val}}} \sum_i \min\{(1 - p_R)\hat p^k(x_i), p_R(1 - \hat p^k(x_i))\}$, and set $\alpha = \hat C^k + \epsilon$. The
+levels are fixed independently of $\Dcal$, as the grid of $\lambda$, so the guarantee is unchanged. On the synthetic data
+$\hat C^3 = 0.049$ and $\hat C^5 = 0.046$, slightly above the true $0.042$ and $0.041$ (the smoothing of $\hat p^k$ moves it away
+from $0$ and $1$), which errs on the safe side. With $n = 2{,}000$:
+\begin{itemize}
+  \item $\epsilon = 0.005$ is below the finite-sample margin: nothing is certified in $97$--$99\%$ of the sets;
+  \item $\epsilon = 0.01$ certifies in $58\%$ ($k = 3$) and $13\%$ ($k = 5$) of the sets;
+  \item $\epsilon = 0.02$ certifies in $100\%$ and $99\%$ of the sets, with $\mathcal{R}^k = 0.018$ and $0.014$ (oracle $0.0058$ and $0.0078$);
+  \item $\epsilon = 0.03$ always certifies, with $\mathcal{R}^k = 0.027$ and $0.024$;
+\end{itemize}
+with an outage of at most $0.012$ for the ordered FST, against $24$--$60\%$ for Naive at the same levels.
+
+\begin{table}[H]
+  \centering
+  \caption{Synthetic data, $500$ calibration sets. $\hat\lambda$: median; empty: share of the sets where nothing is certified.
+  Outage: share of the sets where the true surrogate risk ($\E[\bar\ell_{\mathrm{FI}}]$ or $\E[\bar\ell]$, the quantity the method
+  controls) of $\hat\lambda$ exceeds $\alpha$. Size: $P_X(\XRhat^k(\hat\lambda))$; $\mathcal{R}^k$~\eqref{eq:risk}: true risk; means over the sets.
+  The bounded risk ($\mathrm{R}_{\mathrm{FI}}^k$ for $\bar\ell_{\mathrm{FI}}$, $\mathcal{R}^k$ for $\bar\ell$) exceeds $\alpha$ in none of the sets, for every method.}
+  \label{tab:synthetic_risk}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{llccccccccc}
+    \toprule
+    & & \multicolumn{4}{c}{$k = 3$, $P_X(\XR^3) = 0.25$} & & \multicolumn{4}{c}{$k = 5$, $P_X(\XR^5) = 0.41$} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){8-11}
+    method & $\alpha$ & $\hat\lambda$ & outage & size & $\mathcal{R}^k$ & & $\hat\lambda$ & outage & size & $\mathcal{R}^k$ \\
+    \midrule
+    oracle $\lambda^\star$ & -- & $0.068$ & -- & $0.14$ & $0.0058$ & & $0.120$ & -- & $0.40$ & $0.0078$ \\
+    \midrule
+    LTT-FST, $\bar\ell_{\mathrm{FI}}$ & $0.01$ & $0.085$ & $0.058$ & $0.17$ & $0.0063$ & & $0.058$ & $0.022$ & $0.22$ & $0.0110$ \\
+                                & $0.02$ & $0.153$ & $0.074$ & $0.25$ & $0.0077$ & & $0.090$ & $0.004$ & $0.34$ & $0.0082$ \\
+                                & $0.03$ & $0.203$ & $0.088$ & $0.31$ & $0.0130$ & & $0.138$ & $0.008$ & $0.43$ & $0.0083$ \\
+                                & $0.05$ & $0.253$ & $0.038$ & $0.39$ & $0.0236$ & & $0.248$ & $0.014$ & $0.53$ & $0.0177$ \\
+    Naive, $\bar\ell_{\mathrm{FI}}$   & $0.01$ & $0.113$ & $0.748$ & $0.21$ & $0.0069$ & & $0.075$ & $0.630$ & $0.29$ & $0.0092$ \\
+                                & $0.02$ & $0.193$ & $0.738$ & $0.29$ & $0.0109$ & & $0.113$ & $0.294$ & $0.39$ & $0.0080$ \\
+                                & $0.03$ & $0.220$ & $0.732$ & $0.34$ & $0.0168$ & & $0.183$ & $0.304$ & $0.48$ & $0.0104$ \\
+                                & $0.05$ & $0.280$ & $0.604$ & $0.43$ & $0.0285$ & & $0.283$ & $0.486$ & $0.56$ & $0.0253$ \\
+    \midrule
+    LTT-FST, $\bar\ell$ (Alg.~\ref{alg:fst_surr}) & $0.06$ & $0.193^\ast$ & $0.006$ & $0.22$ & $0.0108$ & & $0.170^\ast$ & $0.006$ & $0.27$ & $0.0099$ \\
+                                & $0.07$ & $0.225$ & $0.014$ & $0.35$ & $0.0186$ & & $0.240$ & $0.002$ & $0.52$ & $0.0170$ \\
+                                & $0.08$ & $0.270$ & $0.010$ & $0.42$ & $0.0273$ & & $0.298$ & $0.002$ & $0.57$ & $0.0278$ \\
+                                & $0.10$ & $0.390$ & $0.010$ & $0.51$ & $0.0450$ & & $0.363$ & $0.014$ & $0.64$ & $0.0449$ \\
+    LTT-Bonf, $\bar\ell$        & $0.06$ & $0.143^\dagger$ & $0$ & $0.03$ & $0.0080$ & & $0.123^\dagger$ & $0$ & $0.03$ & $0.0083$ \\
+                                & $0.07$ & $0.195$ & $0$ & $0.29$ & $0.0112$ & & $0.180$ & $0$ & $0.45$ & $0.0102$ \\
+                                & $0.08$ & $0.248$ & $0$ & $0.36$ & $0.0188$ & & $0.235$ & $0$ & $0.53$ & $0.0170$ \\
+                                & $0.10$ & $0.353$ & $0$ & $0.47$ & $0.0355$ & & $0.348$ & $0$ & $0.60$ & $0.0340$ \\
+    Naive, $\bar\ell$           & $0.06$ & $0.228$ & $0.452$ & $0.35$ & $0.0188$ & & $0.245$ & $0.374$ & $0.53$ & $0.0174$ \\
+                                & $0.07$ & $0.278$ & $0.546$ & $0.43$ & $0.0281$ & & $0.300$ & $0.494$ & $0.58$ & $0.0285$ \\
+                                & $0.08$ & $0.345$ & $0.358$ & $0.48$ & $0.0371$ & & $0.345$ & $0.264$ & $0.61$ & $0.0372$ \\
+                                & $0.10$ & $0.423$ & $0.418$ & $0.54$ & $0.0571$ & & $0.395$ & $0.408$ & $0.69$ & $0.0575$ \\
+    \bottomrule
+    \multicolumn{11}{l}{\footnotesize $^\ast$ nothing certified in $24\%$ ($k = 3$) and $41\%$ ($k = 5$) of the sets ($\hat\lambda$: median over the others,
+    size: empty region counted as $0$); $^\dagger$ the same, in $87\%$ and $92\%$ of the sets.}
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.49\linewidth]{risk_curves_k3.pdf}\hfill
+  \includegraphics[width=0.49\linewidth]{risk_curves_k5.pdf}
+  \caption{Synthetic data, $k = 3$ (left) and $k = 5$ (right): true risk $\mathcal{R}^k(\XRhat^k(\lambda))$, surrogate risk
+  $\E[\bar\ell] = \mathcal{R}^k + C^k$ and false-inclusion risk $\mathrm{R}_{\mathrm{FI}}^k$ against $\lambda$; dotted: the oracle $\lambda^\star$.}
+  \label{fig:synthetic_risk}
+\end{figure}
+
+\paragraph{Results.}
+\begin{itemize}
+  \item \emph{Validity, on the surrogate risk.} This is the quantity that LTT certifies, and the one that separates the
+        methods (Table~\ref{tab:synthetic_risk}). LTT keeps the outage below $\delta = 0.1$ at every level (at most $0.088$ on
+        $\bar\ell_{\mathrm{FI}}$ and $0.014$ on $\bar\ell$). Naive, which stops where the empirical risk reaches $\alpha$, without a margin for the
+        sampling error, exceeds $\alpha$ in $26\%$ to $75\%$ of the sets.
+  \item \emph{Validity, on the risk of the report.} In terms of $\mathcal{R}^k$ and $\mathrm{R}_{\mathrm{FI}}^k$ no method ever fails, Naive
+        included: by~\eqref{eq:surr_gap}, a surrogate risk close to $\alpha$ means a true risk close to $\alpha - C^k$, well below $\alpha$,
+        and the same holds for the false-inclusion bound. On these data the guarantee~\eqref{eq:pac} holds with a wide margin,
+        and $\mathcal{R}^k$ cannot discriminate between a valid and an invalid calibration.
+  \item \emph{Approximating $\XR^k$.} LTT-FST on $\bar\ell_{\mathrm{FI}}$ at small levels is close to the oracle ($\mathcal{R}^k = 0.0063$ at
+        $\alpha = 0.01$ for $k = 3$, against $0.0058$; $0.0082$ at $\alpha = 0.02$ for $k = 5$, against $0.0078$). Larger levels give larger
+        regions and a larger risk, almost all from false inclusions. Naive is close at the smallest levels too, but
+        without the guarantee on the surrogate risk.
+        Table~\ref{tab:synthetic_iou} gives the same comparison as shares of $P_X$: a small level gives a region
+        inside $\XR^k$ that misses part of it, a large level one that covers $\XR^k$ and adds positions outside it. The
+        intersection over union is largest at $\alpha = 0.02$ for $k = 3$ ($0.65$) and $\alpha = 0.03$ for $k = 5$ ($0.77$), the same
+        agreement as on the real data ($0.72$), where the reference is however the $K$-nearest-neighbour estimate of $\XR^3$,
+        which smooths away the fine structure of the exact truth. This best level is an oracle choice, made with the truth.
+        On $\bar\ell$ the best IoU is reached at the first level that always certifies ($0.58$ and $0.75$ at $\alpha = 0.07$),
+        below that of $\bar\ell_{\mathrm{FI}}$ for $k = 3$ and close to it for $k = 5$. Naive gives larger regions at the same level:
+        this helps on $\bar\ell_{\mathrm{FI}}$ at the smallest levels, where LTT misses part of $\XR^k$, and hurts on $\bar\ell$, where the
+        extra positions are false inclusions.
+  \item \emph{LTT on $\bar\ell$.} Its level must exceed $C^k \approx 0.04$ plus the finite-sample margin: at $\alpha = 0.06$ nothing is
+        certified in $24$--$41\%$ of the sets, and from $\alpha = 0.07$ it always certifies. Since the true risk rises with $\lambda$
+        beyond the oracle, the first level that certifies gives the smallest true risk ($0.010$--$0.019$, $1.3$ to $3$ times the
+        oracle); larger levels give larger regions and a larger risk, from false inclusions. Setting the level from $\hat C^k$ on
+        beam-val makes this choice possible without the truth ($\alpha = \hat C^k + 0.02$), but the risk stays above that of
+        $\bar\ell_{\mathrm{FI}}$ with FST, whose level can be set directly.
+  \item \emph{Bonferroni is too conservative.} Testing each $\lambda$ at $\delta/10$ on a coarse grid, it has no outage at all
+        (against $\delta = 0.1$ allowed), certifies nothing at $\alpha = 0.06$ in $87$--$92\%$ of the sets (ordered FST: $24$--$41\%$),
+        and at the same level gives smaller regions (at $\alpha = 0.07$: $0.29$ and $0.45$ of $P_X$, against $0.35$ and $0.52$).
+        The guarantee costs it power without any gain: ordered FST is equally valid. (Once both certify, the smaller
+        Bonferroni region can even match the true set slightly better, IoU $0.63$ against $0.58$ at $\alpha = 0.07$ for $k = 3$,
+        since the extra positions of the ordered FST are mostly false inclusions; the same holds for ordered FST at a
+        slightly lower level.)
+  \item \emph{What limits the region.} Every candidate set is a level set of $\pi^k$, so even the oracle does not reach
+        $\XR^k$: some positions with $\pi^k \ge 0.9$ have $p^k$ between $0.6$ and $0.9$, and some with $\pi^k$ around $0.5$--$0.8$ have
+        $p^k > 0.9$. The oracle risk ($0.006$--$0.008$) is the price of the score, not of the calibration
+        (Figure~\ref{fig:synthetic_map}: false inclusions along the streets near the BS, where blockage lowers $p^k$ but the
+        network is confident; missed positions on thin reflection streaks behind the buildings).
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{Synthetic data, $500$ calibration sets: the certified region against the true set, as shares of $P_X$. Size:
+  $P_X(\XRhat^k)$; missed: $P_X(\XR^k \setminus \XRhat^k)$; false in: $P_X(\XRhat^k \setminus \XR^k)$; IoU:
+  $P_X(\XRhat^k \cap \XR^k) / P_X(\XRhat^k \cup \XR^k)$. Means over the sets, an empty region counted as size $0$ and IoU $0$.
+  In bold: the largest IoU of each method with a guarantee.}
+  \label{tab:synthetic_iou}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{llccccccccc}
+    \toprule
+    & & \multicolumn{4}{c}{$k = 3$, $P_X(\XR^3) = 0.25$} & & \multicolumn{4}{c}{$k = 5$, $P_X(\XR^5) = 0.41$} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){8-11}
+    method & $\alpha$ & size & missed & false in & IoU & & size & missed & false in & IoU \\
+    \midrule
+    LTT-FST, $\bar\ell_{\mathrm{FI}}$ & $0.01$ & $0.17$ & $0.094$ & $0.021$ & $0.57$ & & $0.22$ & $0.194$ & $0.012$ & $0.51$ \\
+                                & $0.02$ & $0.25$ & $0.050$ & $0.056$ & $\mathbf{0.65}$ & & $0.34$ & $0.104$ & $0.035$ & $0.68$ \\
+                                & $0.03$ & $0.31$ & $0.034$ & $0.098$ & $0.62$ & & $0.43$ & $0.043$ & $0.066$ & $\mathbf{0.77}$ \\
+                                & $0.05$ & $0.39$ & $0.022$ & $0.167$ & $0.54$ & & $0.53$ & $0.007$ & $0.128$ & $0.75$ \\
+    Naive, $\bar\ell_{\mathrm{FI}}$   & $0.01$ & $0.21$ & $0.072$ & $0.038$ & $0.62$ & & $0.29$ & $0.144$ & $0.023$ & $0.61$ \\
+                                & $0.02$ & $0.29$ & $0.038$ & $0.083$ & $0.63$ & & $0.39$ & $0.067$ & $0.052$ & $0.74$ \\
+                                & $0.03$ & $0.34$ & $0.030$ & $0.122$ & $0.59$ & & $0.48$ & $0.020$ & $0.088$ & $0.78$ \\
+                                & $0.05$ & $0.43$ & $0.013$ & $0.200$ & $0.52$ & & $0.56$ & $0.005$ & $0.161$ & $0.71$ \\
+    \midrule
+    LTT-FST, $\bar\ell$ (Alg.~\ref{alg:fst_surr}) & $0.06$ & $0.22$ & $0.088$ & $0.062$ & $0.48^\ast$ & & $0.27$ & $0.182$ & $0.049$ & $0.46^\ast$ \\
+                                & $0.07$ & $0.35$ & $0.027$ & $0.134$ & $\mathbf{0.58}$ & & $0.52$ & $0.008$ & $0.124$ & $\mathbf{0.75}$ \\
+                                & $0.08$ & $0.42$ & $0.015$ & $0.191$ & $0.53$ & & $0.57$ & $0.005$ & $0.171$ & $0.70$ \\
+                                & $0.10$ & $0.51$ & $0.005$ & $0.265$ & $0.47$ & & $0.64$ & $0.004$ & $0.241$ & $0.62$ \\
+    LTT-Bonf, $\bar\ell$        & $0.06$ & $0.03$ & $0.221$ & $0.007$ & $0.08^\dagger$ & & $0.03$ & $0.378$ & $0.005$ & $0.06^\dagger$ \\
+                                & $0.07$ & $0.29$ & $0.039$ & $0.085$ & $\mathbf{0.63}$ & & $0.45$ & $0.040$ & $0.082$ & $0.74$ \\
+                                & $0.08$ & $0.36$ & $0.027$ & $0.135$ & $0.58$ & & $0.53$ & $0.007$ & $0.126$ & $\mathbf{0.75}$ \\
+                                & $0.10$ & $0.47$ & $0.007$ & $0.232$ & $0.50$ & & $0.60$ & $0.005$ & $0.199$ & $0.66$ \\
+    Naive, $\bar\ell$           & $0.06$ & $0.35$ & $0.027$ & $0.135$ & $0.58$ & & $0.53$ & $0.008$ & $0.126$ & $0.75$ \\
+                                & $0.07$ & $0.43$ & $0.014$ & $0.196$ & $0.53$ & & $0.58$ & $0.005$ & $0.175$ & $0.69$ \\
+                                & $0.08$ & $0.48$ & $0.006$ & $0.238$ & $0.50$ & & $0.61$ & $0.005$ & $0.211$ & $0.65$ \\
+                                & $0.10$ & $0.54$ & $0.005$ & $0.299$ & $0.44$ & & $0.69$ & $0.003$ & $0.286$ & $0.58$ \\
+    \bottomrule
+    \multicolumn{11}{l}{\footnotesize $^\ast$ nothing certified in $24\%$ ($k = 3$) and $41\%$ ($k = 5$) of the sets; $^\dagger$ in $87\%$ and $92\%$.}
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{synthetic_map_k3.pdf}
+  \caption{Synthetic data, $k = 3$: true $p^k(x)$ (left), $\pi^k(x)$ (centre), and $\XRhat^k(\hat\lambda)$ of LTT-FST on $\bar\ell_{\mathrm{FI}}$ at
+  $\alpha = 0.02$ (median $\hat\lambda$ over the calibration sets) against $\XR^k$ (right): green in both, orange in $\XR^k$ only, red in
+  $\XRhat^k$ only. Grey: buildings; triangle: BS.}
+  \label{fig:synthetic_map}
+\end{figure}

@@ -1,0 +1,866 @@
+% Second synthetic dataset: stochastic ray tracing in Sionna RT (power maps per beam, random cars).
+% Self-contained (Sionna RT only, no DeepMIMO). Uses the report's notation (\XR, \I, \E, \P, B^k(x), p_R) and algorithm2e.
+% Code: reliability/synthetic/powermap_nn.py (NN, truth, pool); ray tracing on the GPU: rm_test.py (scratch, to move into
+% reliability/synthetic); scene scan: scene_scan.py. Numbers marked [TBD] come from the run on simple_street_canyon.
+% LTT results: reliability/ltt_sionna_powermap.ipynb (tables in ~/Downloads/powermap_canyon_v2/ltt_k3).
+% Adaptive k: reliability/ltt_sionna_adaptive_k.ipynb (tables and maps in ~/Downloads/powermap_canyon_v2/ltt_adaptive).
+% Bibliography entry needed (2):
+% \bibitem{farzaneh2026ltt} A.~Farzaneh and O.~Simeone, ``Statistically valid post-training hyperparameter selection: from
+%   tuning to guarantees,'' arXiv:2606.25601, 2026.
+% Bibliography entry needed:
+% \bibitem{sionna} J.~Hoydis, F.~Ait Aoudia, S.~Cammerer, M.~Nimier-David, N.~Binder, G.~Marcus and A.~Keller,
+%   ``Sionna RT: Differentiable ray tracing for radio propagation modeling,'' in \emph{Proc. IEEE Globecom Workshops}, 2023.
+
+\subsection{Reliability region from stochastic ray tracing}\label{sec:powermap}
+
+Our goal is to estimate the reliability sets $\XR^k$. To judge how good an estimate is, we need the true sets, and therefore
+the success probability $p^k(x) = \P(Y^k = 1 \mid X = x)$ at every position. With real data neither $p^k$ nor $\XR^k$ is known,
+so we build a synthetic dataset with the Sionna RT ray tracer~\cite{sionna}, where both can be computed.
+
+In a fixed scene, however, every position has a single channel. The best beam is then a deterministic function of $x$ and
+$p^k(x) \in \{0, 1\}$, which makes the problem trivial. To get a non-trivial distribution of the best beam given the position,
+we add randomness to the environment and to the measurement. The procedure is the following:
+\begin{itemize}
+  \item we load a static scene with a base station (BS) with $N$ antennas, and divide the area into small cells $c$;
+  \item we place objects (cars) at random positions and orientations, which gives a realisation $\xi_l$ of the environment,
+        and repeat this $L$ times;
+  \item for every realisation and every beam we compute the received power in each cell, and we add receiver noise to every
+        measurement;
+  \item in each realisation we record the best beam $b^\star$ of every cell.
+\end{itemize}
+From the best beams we estimate, by Monte Carlo, the distribution of the best beam in each cell, and from it $p^k(x)$ and
+$\XR^k$. The network is trained on data concentrated around the BS, as a real measurement campaign would be, so it is good in
+some areas and poor in others, and its confidence does not show where. We describe the method (Section~\ref{sec:powermap_method}),
+the scene and parameters (Section~\ref{sec:powermap_setup}) and the results (Section~\ref{sec:powermap_results}).
+
+\subsubsection{Method}\label{sec:powermap_method}
+
+\paragraph{Codebook.} The BS has a uniform linear array (ULA) of $N$ antennas with half-wavelength spacing, and serves the users
+with a fixed codebook of $M$ beams $\{f_1, \dots, f_M\}$, $f_m \in \mathbb{C}^N$, $\|f_m\| = 1$. We construct it with the
+function \texttt{grid\_of\_beams\_dft\_ula} of Sionna\footnote{\url{https://nvlabs.github.io/sionna/phy/api/mimo/sionna.phy.mimo.grid_of_beams_dft_ula.html}},
+which returns the grid of beams of 3GPP TS~38.214 for a ULA: with an oversampling factor $O$, $M = NO$ beams pointing at $M$
+equally spaced directions. With $O > 1$ the beams overlap, and neighbouring beams often have similar power, which is what makes
+the best beam sensitive to small changes of the environment.
+
+\paragraph{Random environment.} A realisation $\xi$ of the environment is an arrangement of objects (for example cars) added to
+the static scene, each at a random position and with a random orientation, independently of each other and of the user. The
+buildings and the BS are the same in every realisation. We draw $L$ independent realisations $\xi_1, \dots, \xi_L$ and ray trace
+the scene once for each of them.
+
+\paragraph{Users and positions.} A \emph{user} (user equipment, UE) is a mobile receiver with a single antenna at the height of
+a person; its position $x$ is the input of the predictor. The users are not placed in the scene as objects: the radio map
+computes the received power on a horizontal plane at the height of the users, divided into small square cells $c$, and a user
+at $x$ receives the power of the cell $c(x)$ that contains it. The cells that receive power in the empty scene (without the
+objects) are the outdoor cells $\mathcal{C}$, the possible positions of the users; the others are inside the buildings or
+receive no path at all. A position is drawn by choosing an outdoor cell and a uniform point inside it.
+
+\paragraph{Power maps.} For a realisation $\xi$ and a beam $m$, a radio map gives the power received in every cell $c$ when the
+BS transmits with the precoder $f_m$. The ray tracer shoots rays from the BS; each ray $i$ that reaches the cell has a complex
+gain $\alpha_i$ and leaves the BS in a direction with array response $a_i \in \mathbb{C}^N$, and the rays are added in power,
+\[
+  P_m(c; \xi) = \sum_{\text{rays } i \text{ reaching } c} \bigl|\alpha_i\, f_m^{\mathsf H} a_i\bigr|^2 .
+\]
+$P_m(c; \xi)$ is the local mean power in the cell, averaged over the small-scale fading (the interference between the rays,
+which changes over a fraction of a wavelength), and it is the same for every position in the cell. The best beam is then
+defined on the mean beam power, as when the beam powers are averaged over several synchronisation bursts. One map per beam and
+per realisation gives $M L$ maps. The rays are sampled at random; we use the same random seed for every beam and every
+realisation, so that the maps differ only through the beam and the objects, not through the Monte Carlo error of the solver.
+
+\paragraph{Measurement.} In a beam sweep the BS transmits with each beam in turn, and the user measures the signal it receives
+on each of them, in its own time slot and with independent receiver noise. The received signal on beam $m$ is the complex number
+\[
+  r_m = \sqrt{P_m} + w_m, \qquad w_m \sim \mathcal{CN}(0, \sigma^2) \text{ independently},
+\]
+where $\sqrt{P_m}$ is the amplitude of the signal without noise and $w_m$ is the noise, of power $\sigma^2$. The measured power
+of beam $m$ is $|r_m|^2$, and the measured best beam is the strongest one, $b^\star = \arg\max_m |r_m|^2$. The phase of the
+signal term is taken as zero: the noise is circularly symmetric, so the phase does not change the law of $|r_m|$ and the powers
+$P_m$ are enough.
+
+The strength of the noise is measured by the \emph{signal-to-noise ratio} (SNR) of a beam, the ratio of its received power to
+the noise power, $\mathrm{SNR}_m = P_m/\sigma^2$, usually given in decibels, $10\log_{10}\mathrm{SNR}$: at $0$\,dB the signal is
+as strong as the noise, at $10$\,dB ten times stronger, at $20$\,dB a hundred times. The best-beam SNR of a position is the SNR
+of its strongest beam, $\max_m P_m/\sigma^2$. Where it is high, the noise barely changes the measured powers and $b^\star$ is the
+truly strongest beam; where it is close to $0$\,dB, the noise is as large as the differences between the beams and can swap
+them, so that $b^\star$ changes from one measurement to the next. We set $\sigma^2$ by fixing the median best-beam SNR over the
+outdoor cells of the empty scene. With noise, $b^\star$ is the best beam as measured by one sweep, as on real data, where the
+label is the argmax of measured beam powers and thus includes measurement noise (whose level is not known). We also consider
+the case without noise, $\sigma^2 = 0$: then $b^\star = \arg\max_m P_m$ is the truly strongest beam in the realisation, and the
+only randomness is the environment.
+
+\paragraph{Distribution of the best beam and reliability set.} The success probability is computed in two steps, and only the
+first one can be done before the predictor is trained. In the first step we estimate, by Monte Carlo over the realisations
+and the noise, the distribution of the real best beam in each cell, $q_b(c) = \P(b^\star = b \mid X \in c)$. This depends only on
+the scene, the objects and the noise, not on any predictor: it says how often each beam is the strongest one in the cell. Since
+the power maps give the same power everywhere in a cell, $q_b$ is the same for every position in the cell. In the second step,
+after training, the predictor gives its top-$k$ set $B^k(x)$ at each position, and the success probability is the probability
+that the real best beam falls in this set,
+\[
+  p^k(x) = \P\bigl(b^\star \in B^k(x) \mid X = x\bigr) = \sum_{b \in B^k(x)} q_b\big(c(x)\big).
+\]
+For example, if beam $51$ is the best in $75\%$ of the realisations of a cell and beam $50$ in the other $25\%$, a network whose
+top-$1$ beam there is $51$ has $p^1 = 0.75$, and one whose top-$1$ beam is $50$ has $p^1 = 0.25$: the cell is the same, only
+the predictor changes. The true reliability set is $\XR^k = \{x : p^k(x) \ge p_R\}$, so $p^k$ and $\XR^k$ belong to a given
+predictor, and a different network has a different reliability set. The distribution of the positions $P_X$ is not needed for
+this, since $\XR^k$ only depends on $p^k$.
+
+\begin{algorithm}[H]
+\caption{True reliability set of a predictor from stochastic ray tracing}\label{alg:powermap}
+\KwIn{scene, BS, codebook $\{f_m\}$; $L$ realisations $\xi_l$ of the objects; noise level $\sigma^2$; $D$ noise draws per
+realisation; a split $\mathcal{L}_{\mathrm{tr}} \cup \mathcal{L}_{\mathrm{truth}}$ of the realisations}
+\For{$l = 1, \dots, L$}{
+  place the objects of $\xi_l$\;
+  \lFor{$m = 1, \dots, M$}{compute the received power $P_m(c; \xi_l)$ of every cell with the precoder $f_m$}
+}
+\emph{Training data:} for $i = 1, \dots, n$: $c_i \sim \mathcal{U}(\mathcal{C})$, $x_i \sim \mathcal{U}(c_i)$,
+$l_i \sim \mathcal{U}(\mathcal{L}_{\mathrm{tr}})$, one noise draw, $y_i = b^\star$; train the predictor on $\{(x_i, y_i)\}$\;
+\emph{Truth:} for every cell $c$ and beam $b$,
+$\hat q_b(c) = \frac{1}{D\,|\mathcal{L}_{\mathrm{truth}}|} \sum_{l \in \mathcal{L}_{\mathrm{truth}}} \sum_{d = 1}^{D}
+\I\{b^\star_{l,d}(c) = b\}$\;
+\KwOut{$\hat p^k(x) = \sum_{b \in B^k(x)} \hat q_b(c(x))$ and $\XR^k = \{x : \hat p^k(x) \ge p_R\}$, with $B^k(x)$ the top-$k$
+set of the predictor}
+\end{algorithm}
+
+\paragraph{From the best beam to the reliability set.} The data, the network, its accuracy, the calibration and the truth
+involve different quantities, which we keep apart (Table~\ref{tab:stages}).
+\begin{itemize}
+  \item \emph{Data.} A sample is one measurement, a pair $(x_i, y_i)$. It is generated by choosing a position $x_i$ and a
+        realisation $\xi_{l}$ of the objects, reading the $M$ beam powers of the cell of $x_i$ in that realisation, adding the
+        noise, and taking the strongest beam: $y_i = \arg\max_m |r_m|^2$. The realisation and the noise are then discarded:
+        only $(x_i, y_i)$ is kept, the same kind of data as a real measurement campaign (a position and the best beam of one
+        sweep). Given its realisation and its noise, the label of a sample is fixed; given the position alone it is not,
+        because another realisation and another noise draw at the same position could give another beam. The label is one
+        draw from the conditional law of the best beam,
+        \[
+          y_i \sim q_{\cdot}(x_i), \qquad q_b(x) = \P(b^\star = b \mid X = x), \quad b = 1, \dots, M.
+        \]
+  \item \emph{Network (beam prediction).} The network and its training are those of~\cite{morais2023}: a classifier with one
+        output per beam, trained on the pairs $(x_i, y_i)$ with the cross-entropy loss, the label being the best beam. Its
+        $M$ outputs are scores, turned into probabilities by the softmax, $\pi_1(x), \dots, \pi_M(x)$, which sum to $1$:
+        $\pi_b(x)$ is the probability, according to the network, that $b$ is the best beam at $x$. The predicted best beam is
+        the most probable one, and the top-$k$ set $B^k(x) = \mathrm{Top}\text{-}k(x)$ is the set of its $k$ most probable
+        beams (the beams sorted by score, as in~\cite{morais2023}): the network is trained once and the same ranking serves
+        every $k$. The network never sees the realisations, so it cannot learn the beam of each sample, only how often each
+        beam is best around $x$: since the positions are continuous it pools the labels of nearby positions, and the
+        cross-entropy is minimised by the conditional law itself, so $\pi_b(x)$ is an estimate of $q_b(x)$.
+  \item \emph{Accuracy.} The top-$k$ accuracy is the share of new samples $(x, y)$ whose measured best beam is among the $k$
+        most probable beams of the network, $y \in B^k(x)$: for $k = 1$ it is the accuracy of the predicted best beam, for
+        $k > 1$ the success rate of the reduced sweep of $k$ beams. It is measured on new pairs $(x, y)$, generated in the same
+        way from the truth realisations, exactly as on real data. Its expectation is the mean of $p^k$ below.
+  \item \emph{Reliability (calibration).} No new model is trained. The score is a fixed function of the network, the
+        softmax mass of its top-$k$ set,
+        \[
+          \pi^k(x) = \sum_{b \in B^k(x)} \pi_b(x), \qquad s_k(x) = 1 - \pi^k(x),
+        \]
+        the confidence of the network that the best beam is in its reduced sweep, and the region is
+        $\XRhat(\lambda) = \{x : s_k(x) \le \lambda\}$ of~\eqref{eq:region}: the only free parameter is the threshold $\lambda$.
+        The target, $p^k(x) = \P(b^\star \in B^k(x) \mid X = x)$, is never observed: a calibration sample gives only the
+        binary label $Y_i^k = \I\{y_i \in B^k(x_i)\}$, whether the reduced sweep contained the measured best beam, a Bernoulli
+        variable with mean $p^k(x_i)$. LTT chooses $\lambda$ from the pairs $(x_i, Y_i^k)$; where $\pi^k$ overestimates $p^k$
+        (an over-confident network) it chooses a smaller $\lambda$, that is, a stricter region.
+  \item \emph{Truth (evaluation only).} In the simulation the measurement can be repeated at the same position as many times
+        as we want ($D\,|\mathcal{L}_{\mathrm{truth}}|$ times per cell), which gives $q_b(c)$, then $p^k(x)$ and the true set
+        $\XR^k$ as above, with which $\XRhat(\lambda)$ is compared. On real data this step does not exist.
+\end{itemize}
+The score $\pi^k$ is thus an estimate of $p^k$ built from the network, and the errors of the network are what the calibration
+must account for: how well $\pi^k$ ranks the positions in the same order as $p^k$ limits how close any $\XRhat(\lambda)$ can come
+to $\XR^k$, whatever $\lambda$.
+
+\begin{table}[t]
+  \centering
+  \caption{The quantities at a position $x$: what they are and where they come from.}
+  \label{tab:stages}
+  \begin{tabular}{lll}
+    \hline
+    quantity & meaning & source \\
+    \hline
+    $y$                  & measured best beam of one sweep                            & data \\
+    $\pi_b(x)$           & probability, for the network, that $b$ is the best beam    & softmax of the network \\
+    $B^k(x)$             & the $k$ most probable beams                                & ranking of $\pi_b(x)$ \\
+    top-$k$ accuracy     & share of new samples with $y \in B^k(x)$                   & data (new samples) \\
+    $\pi^k(x)$           & confidence of the network in its top-$k$ set               & sum of $\pi_b(x)$ over $B^k(x)$ \\
+    $Y^k$                & $\I\{y \in B^k(x)\}$, success of the reduced sweep          & data (calibration) \\
+    $\lambda$, $\XRhat(\lambda)$ & threshold on $1 - \pi^k$ and region                & LTT \\
+    $p^k(x)$, $\XR^k$    & true $\P(y \in B^k(x) \mid X = x)$ and true set             & truth (simulation only) \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Predictor and truth.} The predictor is the same network as in the rest of the report, with the same architecture
+and training, its input being the position normalised to $[0, 1]^2$. Its training data are measured beam sweeps, never the
+truth: each sample is at an outdoor position drawn from a training density (Section~\ref{sec:powermap_setup}), with one
+realisation and one noise draw. To keep the truth independent of
+the network, the realisations are split at random: those in $\mathcal{L}_{\mathrm{tr}}$ are used only for the training data,
+those in $\mathcal{L}_{\mathrm{truth}}$ only for the truth, where $\hat q_b(c)$ is computed with $D$ noise draws per
+realisation. Then
+\[
+  p^k(c) = \P\bigl(b^\star \in B^k(c)\bigr) = \sum_{b \in B^k(c)} q_b(c)
+\]
+is the success probability of the network at cell $c$, with respect to the law of the objects and of the noise. Its estimate
+is unbiased; the noise draws reduce only the part of the error due to the noise, so the error due to the objects is that of
+$|\mathcal{L}_{\mathrm{truth}}|$ independent realisations, at most $\sqrt{p_R(1 - p_R)/|\mathcal{L}_{\mathrm{truth}}|}$ near
+$p_R$. The largest value over all sets of $k$ beams, $\max_{|B| = k} \sum_{b \in B} q_b(c)$, is the best success that any
+position-based predictor can reach at $c$; it does not depend on the network.
+
+\paragraph{Calibration data.} The data for LTT are drawn in the same way from the truth realisations: a uniform outdoor
+position, one realisation and one noise draw per sample. Samples with independent positions, realisations and noise are
+i.i.d., and $\E[Y^k \mid X = x] = p^k(x)$. Within one realisation the cells share the objects and are dependent; this does not
+affect $p^k(x)$, which is marginal over the objects. The positions of the calibration data are uniform over the outdoor cells,
+and so is the distribution $P_X$ with which the size $P_X(\XR^k)$ and the risk are measured: LTT needs the calibration data and
+the users to follow the same $P_X$, but not the training data, which may follow another density (the network is fixed before
+calibration).
+
+\subsubsection{Setup}\label{sec:powermap_setup}
+
+\paragraph{Scene.} The scene is \texttt{simple\_street\_canyon}, a built-in scene of Sionna RT~2.0: a $186 \times 121$\,m block of
+streets between buildings up to $51$\,m high, with ITU materials. The BS is in the street, at $(0, 0.2)$ and a height of
+$10$\,m; the carrier frequency is $3.5$\,GHz. The ray tracer follows the line-of-sight path, specular reflections and edge
+diffraction, up to $5$ interactions per path, without diffuse scattering or refraction. The users are on a plane at a height of
+$1.5$\,m, on cells of $2 \times 2$\,m ($61 \times 94$ cells); $76\%$ of the cells receive power in the empty scene, the
+$4{,}345$ outdoor cells $\mathcal{C}$. Figure~\ref{fig:canyon_render} shows the scene with one random layout of the cars.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.32\textwidth]{render_canyon_overview.png}\hfill
+  \includegraphics[width=0.32\textwidth]{render_canyon_closer.png}\hfill
+  \includegraphics[width=0.32\textwidth]{render_canyon_closer_power.png}
+  \caption{The scene \texttt{simple\_street\_canyon} rendered by Sionna RT, with one random layout of $100$ cars (red) and the BS (red
+  sphere, in the main street at $10$\,m). Left: overview from the south-west. Centre: above the main street, looking along it. Right: the
+  same view with the received power on the ground (one isotropic BS antenna, all paths, cells of $1$\,m; yellow strong, blue weak).}
+  \label{fig:canyon_render}
+\end{figure}
+
+\paragraph{Array and codebook.} The BS array is a horizontal ULA of $N = 16$ isotropic elements at half-wavelength spacing,
+with its axis across the main street and its broadside along it (orientation $(0, 0, 0)$ in Sionna). The codebook has
+oversampling $O = 4$, that is $M = 64$ beams, given by \texttt{grid\_of\_beams\_dft\_ula(num\_ant=16, oversmpl=4)}. With isotropic elements a
+beam serves a cone of directions around the array axis, so the same beam serves both directions along the main street.
+
+\paragraph{Cars and realisations.} A realisation is an arrangement of $100$ cars (Sionna's \texttt{low\_poly\_car},
+$4.4 \times 1.8 \times 1.5$\,m, ITU metal), each at a position drawn uniformly over the outdoor cells and with a uniform
+heading. We draw $L = 100$ realisations and split them at random: $30$ for the training data of the network, $70$ for the
+truth, with $D = 20$ noise draws each, that is $1{,}400$ sweeps per cell. The Monte Carlo error of $p^k$ is then at most
+$\sqrt{0.9 \cdot 0.1/70} \approx 0.036$ near $p_R = 0.9$. The network is trained on $6{,}000$ beam-train and $2{,}000$ beam-val
+samples.
+
+\paragraph{Training density.} In practice the measurements used to train a predictor are not spread uniformly over the area:
+some places are visited much more often than others, and the network is then good in some areas and poor in others. We model
+this with a Gaussian training density: the cells of the beam-train and beam-val samples are drawn with probability proportional
+to $\exp\bigl(-\lVert c - c_{\mathrm{BS}}\rVert^2 / 2\sigma^2\bigr)$, centred at the BS with $\sigma = 25$\,m, and the position is
+uniform inside the cell. The cells within $25$\,m of the BS receive about $8$ training samples each, while most of the cells far
+from the BS receive none. The calibration and evaluation data remain uniform over the outdoor cells. The beam-val samples, used
+only to choose the best training epoch, follow the training density, as they would in a real campaign: their accuracy describes the
+network where it was trained (a top-$3$ accuracy of about $0.8$), not where the users are ($0.5$). The network is trained once, and
+calibrated as a fixed predictor: the guarantee of LTT holds given the network, and its randomness is that of the calibration data,
+covered by the $500$ calibration sets. A wider Gaussian, $\sigma = 40$\,m, is compared in Section~\ref{sec:powermap_results}.
+
+\paragraph{Power maps.} The maps are computed by the radio map solver of Sionna (\texttt{RadioMapSolver}), with the precoder
+$f_m$ for every beam and every realisation. The solver shoots $10^7$ rays from the BS, with the same random seed for every map. This takes $64$ maps per realisation, about $22$\,s on one A100 GPU.
+
+\paragraph{Noise.} The noise level is set so that the median best-beam SNR over the outdoor cells of the empty scene is
+$15$\,dB: the best beam is about $30$ times stronger than the noise, and the cells range from about $-28$\,dB behind the
+buildings to $54$\,dB next to the BS. This is the level chosen for the synthetic campus dataset of Section~\ref{sec:synthetic}
+(DeepMIMO \texttt{asu\_campus\_3p5}), so that the two synthetic datasets have the same median SNR. We report every result both
+with this noise and without noise.
+
+\paragraph{Choice of the scene.} The randomness of the cars changes $p^k$ only where the multipath is rich enough that a
+blocked or added path changes the best beam. To compare the built-in Sionna scenes cheaply, we ray traced $600$ outdoor points
+per scene and BS position once, with the path solver, and replaced the cars by a quick statistical proxy: a uniform random
+phase on every path, an attenuation of $20$\,dB of every path with probability $0.2$, and noise at $15$\,dB SNR. The best
+possible top-$3$ success over $300$ such draws is in Table~\ref{tab:scene_scan}. Two factors matter. Diffraction must be on:
+without it, a blocked line-of-sight path leaves almost nothing behind buildings. And with a BS above the roofs most users see
+one dominant path, $8$--$16$\,dB above the next, so that the best beam rarely changes; with a BS in the street the facades on
+both sides give paths within $6$\,dB of the strongest. We use \texttt{simple\_street\_canyon} with the BS in the street; Munich
+with the BS in the street is similar, but only half of its area is covered.
+
+\begin{table}[t]
+  \centering
+  \caption{Built-in Sionna RT scenes at $3.5$\,GHz (diffraction on, $600$ outdoor points within $200$\,m of the BS). Paths: median
+  number within $30$\,dB of the strongest; 2nd path: median power of the second path relative to the strongest. Shares of the
+  points for the best possible top-$3$ success $p^3$, with the statistical randomness described in the text (with blockage).}
+  \label{tab:scene_scan}
+  \begin{tabular}{llcccccc}
+    \hline
+    scene & BS & covered & paths & 2nd path & $p^3 \ge 0.9$ & $p^3 = 1$ & $0.05 < p^3 < 0.95$ \\
+    \hline
+    street canyon & street, $10$\,m  & $0.75$ & $7$ & $-6.0$\,dB  & $0.31$ & $0.03$ & $0.81$ \\
+    street canyon & above roofs       & $0.77$ & $5$ & $-7.1$\,dB  & $0.25$ & $0.06$ & $0.82$ \\
+    Munich        & street, $10$\,m  & $0.52$ & $8$ & $-5.7$\,dB  & $0.26$ & $0.04$ & $0.83$ \\
+    Munich        & above roofs       & $0.95$ & $5$ & $-8.0$\,dB  & $0.39$ & $0.11$ & $0.69$ \\
+    Florence      & street, $10$\,m  & $0.46$ & $4$ & $-10.3$\,dB & $0.34$ & $0.02$ & $0.78$ \\
+    Florence      & above roofs       & $0.94$ & $4$ & $-9.3$\,dB  & $0.47$ & $0.14$ & $0.67$ \\
+    Etoile        & street, $10$\,m  & $0.77$ & $3$ & $-10.4$\,dB & $0.34$ & $0.00$ & $0.82$ \\
+    Etoile        & above roofs       & $0.89$ & $2$ & $-15.8$\,dB & $0.39$ & $0.10$ & $0.67$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Why power maps.} Sionna offers two ways to compute the received power. The radio map, which we use, adds the rays in
+power and gives the mean power in each cell. The path solver instead finds the rays that reach a receiver placed in the scene
+and adds them in amplitude, with their phases, $h(x; \xi) = \sum_i \alpha_i a_i$ and $P_m(x; \xi) = |f_m^{\mathsf H} h(x; \xi)|^2$;
+this includes the small-scale fading, which changes over a fraction of a wavelength ($8.6$\,cm at $3.5$\,GHz). We use the power
+maps for three reasons. First, the predictor only knows the position of the user, and in practice this position comes from
+GPS, with an error of a few metres, so no predictor based on the position can know the fading at the exact point. The useful
+question is how likely the top-$k$ beams are to contain the best beam around a position, and this is what the power maps give.
+With the fading, $p^k$ would change from one point to the next, a smooth predictor of the position could not follow it, and the
+reliability set would be limited by what the position can predict rather than by the calibration, which is what we want to
+study. Second, in a real system the beam powers (L1-RSRP) are usually filtered over several synchronisation bursts, which
+removes most of the fading, and the best beam is chosen on the mean power, as in the power maps. Third, the power maps are
+cheaper and simpler: $22$\,s per realisation for the $64$ maps of all $5{,}734$ cells, with the power on the whole plane, while
+the path solver gives the channel only where a receiver is placed and takes about $76$\,s per realisation with one receiver per
+cell. The randomness then comes only from the cars and the noise, which makes the results easier to interpret.
+
+\subsubsection{Results}\label{sec:powermap_results}
+
+\paragraph{An example cell.} The cell at $(33, 31)$\,m, in a side street, measured once in each of $12$ different realisations
+gives the best beams $50, 51, 51, 51, 50, 51, 51, 51, 51, 51, 50, 51$ with noise: beam $51$ is best in $9$ of them and beam $50$
+in $3$. Without noise it gives beam $51$ in all $12$: at this cell the cars rarely change the strongest beam, and the variability
+comes from the noise on two beams of similar power. The truth ($1{,}400$ sweeps) gives $q_{51} = 0.67$ and $q_{50} = 0.33$ with
+noise. The best possible top-$1$ set, beam $51$, succeeds with probability $0.67$, and any top-$3$ set containing beams $50$ and
+$51$ almost surely. The network ranks the beams $49, 50, 51$ at this cell, both with and without noise: its predicted best beam is
+never the best ($p^1 = 0$), but its top-$3$ set contains both ($p^3 = 1$). The cell is on the border between the areas of beams
+$49$ to $52$, and the network places this border slightly wrongly.
+
+\paragraph{Truth for the network.} Table~\ref{tab:powermap} and Figure~\ref{fig:powermap} give the truth for the network, with noise at
+$15$\,dB and without noise; in each case the network is trained on data of that case. All the numbers are averages over the users, that is over $20{,}000$ evaluation points drawn
+uniformly over the outdoor cells, with $p^k(x)$ computed at the exact position $x$; the maps show $p^k$ at the cell centres. With
+noise, the top-$k$ success probability of the network is $0.24$, $0.46$ and $0.55$ for $k = 1, 3, 5$, against $0.49$, $0.67$ and
+$0.72$ for the best possible sets, and its reliability set covers $15\%$, $34\%$ and $41\%$ of $P_X$, against $25\%$, $51\%$ and
+$56\%$. On $20{,}000$ new measured samples its top-$k$ accuracy is $0.25$, $0.46$ and $0.55$, in agreement with the mean of $p^k$. Without noise the task is
+much easier: the best possible top-$1$ set succeeds with probability $0.88$ on average. The network, however, is further from
+this ceiling: its reliability set covers $29\%$, $50\%$ and $60\%$ of $P_X$, against $59\%$, $79\%$ and $90\%$ for the best
+possible sets, and for $k = 1$ its predicted best beam is never the best for $39\%$ of the users. Two reasons add up. The areas where
+one beam is best have sharp edges, which the network places only approximately, as in the example above; and far from the BS,
+where it has almost no training data, the network extrapolates and its beams can miss entirely (the dark areas in the corners of
+Figure~\ref{fig:powermap}, where the best possible top-$3$ success is close to $1$). In both cases the success probability is
+non-trivial, strictly between $0.05$ and $0.95$ for $25$--$56\%$ of the users. The two sources of randomness act in different places:
+in the streets that see the BS the cars change the strongest beam only in some cells and $p^k$ is high in both cases; behind the
+outer buildings, where only weak reflected and diffracted paths arrive, the noise is comparable to the differences between the
+beams and $p^3$ falls below $0.3$.
+
+\begin{table}[t]
+  \centering
+  \caption{Truth for the network on \texttt{simple\_street\_canyon}, with noise ($15$\,dB median SNR; $70$ truth realisations
+  $\times$ $20$ noise draws) and without noise ($70$ realisations); means and shares over $20{,}000$ evaluation points, uniform
+  over the outdoor cells. Best possible: the $k$
+  beams most often best at each cell (it does not depend on the network).}
+  \label{tab:powermap}
+  \begin{tabular}{lcccccc}
+    \hline
+    & \multicolumn{3}{c}{noise, $15$\,dB} & \multicolumn{3}{c}{no noise} \\
+    & $k = 1$ & $k = 3$ & $k = 5$ & $k = 1$ & $k = 3$ & $k = 5$ \\
+    \hline
+    top-$k$ accuracy, new samples & $0.25$ & $0.46$ & $0.55$ & $0.41$ & $0.66$ & $0.77$ \\
+    mean $p^k$, network          & $0.24$ & $0.46$ & $0.55$ & $0.42$ & $0.67$ & $0.77$ \\
+    mean $p^k$, best possible    & $0.49$ & $0.67$ & $0.72$ & $0.88$ & $0.95$ & $0.97$ \\
+    $\XR^k$, network             & $0.15$ & $0.34$ & $0.41$ & $0.29$ & $0.50$ & $0.60$ \\
+    $\XR^k$, best possible       & $0.25$ & $0.51$ & $0.56$ & $0.59$ & $0.79$ & $0.90$ \\
+    $0.05 < p^k < 0.95$          & $0.25$ & $0.36$ & $0.56$ & $0.27$ & $0.31$ & $0.33$ \\
+    $p^k = 1$                    & $0.03$ & $0.16$ & $0.23$ & $0.10$ & $0.25$ & $0.32$ \\
+    $p^k = 0$                    & $0.14$ & $0.02$ & $0.01$ & $0.39$ & $0.16$ & $0.10$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_canyon_maps_gauss.png}
+  \caption{Success probability $p^k(x)$ of the network on the outdoor cells of \texttt{simple\_street\_canyon}, for
+  $k = 1, 3, 5$, with noise ($15$\,dB, top) and without noise (bottom); red: the reliability set $\XR^k = \{p^k \ge 0.9\}$, with
+  its share of the cells; $p^k$ at the cell centres; triangle: the BS. White: buildings.}
+  \label{fig:powermap}
+\end{figure}
+
+\paragraph{The success probability.} Table~\ref{tab:powermap_p} gives the distribution of $p^k$ over the users. With noise,
+$25$--$56\%$ of the users have $p^k$ strictly between $0.05$ and $0.95$ for $k \le 5$: the sweep is neither always right nor always wrong
+there, and the reliability set is not trivial. More beams enlarge $\XR^k$ with diminishing returns, from $15\%$ of $P_X$ for $k = 1$
+to $34\%$ for $k = 3$ and $61\%$ for $k = 32$; even $32$ beams leave $39\%$ of the users below $p_R$. These are the cells with a weak
+signal. Grouping the cells by the signal-to-noise ratio of their best beam in the empty scene (four groups of equal size), the mean of
+$p^3$ grows from $0.05$ in the weakest group (SNR below $0.5$\,dB, behind the buildings) to $0.95$ in the strongest (above $36$\,dB, the main
+street in line of sight of the BS), and the share of the group in $\XR^3$ from $0$ to $95\%$. Where the signal is weak the noise is
+comparable to the differences between the beams and decides which one is measured as the best, so no set of a few beams contains it
+reliably. Without noise the same weak cells have a mean $p^3$ of $0.49$, and only $5\%$ of their users are in $\XR^3$, although the cars alone
+change their best beam rarely: these cells are also far from the BS, where the network has little training data. The Monte Carlo
+error of each $p^k$ is at most $0.036$ near $p_R$ and $0.06$ at $p^k = 0.5$ ($70$ independent realisations).
+
+\begin{table}[t]
+  \centering
+  \caption{Distribution of $p^k$ of the network over the users of \texttt{simple\_street\_canyon} ($20{,}000$ evaluation points,
+  uniform over the outdoor cells): mean, quantiles, and shares of the users; bottom: $p^3$ in four groups of cells of equal size by
+  the SNR of their best beam in the empty scene.}
+  \label{tab:powermap_p}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lccccccccc}
+    \hline
+    & mean & $10\%$ & $25\%$ & median & $75\%$ & $90\%$ & $p^k \ge p_R$ & $p^k = 1$ & $0.05 < p^k < 0.95$ \\
+    \hline
+    \multicolumn{10}{l}{\emph{noise, $15$\,dB}} \\
+    $k = 1$  & $0.24$ & $0.00$ & $0.01$ & $0.02$ & $0.38$ & $0.97$ & $0.15$ & $0.03$ & $0.25$ \\
+    $k = 3$  & $0.46$ & $0.03$ & $0.04$ & $0.30$ & $0.99$ & $1.00$ & $0.34$ & $0.16$ & $0.36$ \\
+    $k = 5$  & $0.55$ & $0.06$ & $0.08$ & $0.63$ & $1.00$ & $1.00$ & $0.41$ & $0.23$ & $0.56$ \\
+    $k = 10$ & $0.66$ & $0.13$ & $0.20$ & $0.89$ & $1.00$ & $1.00$ & $0.50$ & $0.28$ & $0.54$ \\
+    $k = 32$ & $0.84$ & $0.50$ & $0.63$ & $0.98$ & $1.00$ & $1.00$ & $0.61$ & $0.37$ & $0.42$ \\
+    \multicolumn{10}{l}{\emph{no noise}} \\
+    $k = 1$  & $0.42$ & $0.00$ & $0.00$ & $0.06$ & $0.94$ & $0.99$ & $0.29$ & $0.10$ & $0.27$ \\
+    $k = 3$  & $0.67$ & $0.00$ & $0.06$ & $0.90$ & $1.00$ & $1.00$ & $0.50$ & $0.25$ & $0.31$ \\
+    $k = 5$  & $0.77$ & $0.01$ & $0.77$ & $0.96$ & $1.00$ & $1.00$ & $0.60$ & $0.32$ & $0.33$ \\
+    $k = 10$ & $0.89$ & $0.76$ & $0.89$ & $0.99$ & $1.00$ & $1.00$ & $0.74$ & $0.40$ & $0.34$ \\
+    \hline
+  \end{tabular}}\\[3mm]
+  \begin{tabular}{lcccccc}
+    \hline
+    & \multicolumn{3}{c}{noise, $15$\,dB} & \multicolumn{3}{c}{no noise} \\
+    SNR of the best beam & mean $p^3$ & in $\XR^3$ & $p^3 = 1$ & mean $p^3$ & in $\XR^3$ & $p^3 = 1$ \\
+    \hline
+    $-28$ to $0.5$\,dB  & $0.05$ & $0.00$ & $0.00$ & $0.49$ & $0.05$ & $0.00$ \\
+    $0.5$ to $15$\,dB   & $0.21$ & $0.01$ & $0.00$ & $0.52$ & $0.33$ & $0.08$ \\
+    $15$ to $36$\,dB    & $0.65$ & $0.42$ & $0.14$ & $0.71$ & $0.68$ & $0.35$ \\
+    $36$ to $54$\,dB    & $0.95$ & $0.95$ & $0.52$ & $0.93$ & $0.93$ & $0.57$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Effect of the training density.} To see what the width of the training density changes, we also train the network with
+a wider Gaussian, $\sigma = 40$\,m, with and without noise. Only the training data change: the truth realisations, $q_b$, the
+calibration samples and the evaluation points are identical in the two cases. With $\sigma = 40$\,m the data are still
+concentrated around the BS, but the cells far from it receive a few samples each.
+
+\begin{table}[t]
+  \centering
+  \caption{Effect of the training density ($k = 3$, noise at $15$\,dB), over the $20{,}000$ evaluation points: the $1{,}316$ within
+  $25$\,m of the BS and the others. The ceiling is the best possible top-$3$ success $\max_{|B| = 3} \sum_{b \in B} q_b(c)$, which
+  does not depend on the network.}
+  \label{tab:train_density}
+  \begin{tabular}{lccc}
+    \hline
+    & $\sigma = 40$\,m & $\sigma = 25$\,m & ceiling \\
+    \hline
+    mean $p^3$, within $25$\,m of the BS         & $0.69$  & $0.87$  & $1.00$ \\
+    mean $p^3$, elsewhere                        & $0.53$  & $0.43$  & $0.65$ \\
+    $P_X(\XR^3)$                                 & $0.39$  & $0.34$  & $0.51$ \\
+    Spearman correlation of $\pi^3$ and $p^3$    & $0.78$  & $0.59$  & --     \\
+    falsely included share of the plug-in region & $0.02$  & $0.11$  & --     \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_train_density.png}
+  \caption{Gaussian training density around the BS with $\sigma = 40$\,m (top) and $\sigma = 25$\,m (bottom); dashed circle: radius
+  $\sigma$. Noise at $15$\,dB. Left: the $6{,}000$ training positions. Middle: $p^3(x)$ of the network; red: $\XR^3$. Top right: the
+  ceiling, the best possible top-$3$ success in every cell. Bottom right: change of $p^3$ from $\sigma = 40$ to $25$\,m (blue: better,
+  red: worse). Triangle: the BS.}
+  \label{fig:train_density}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_conf_vs_dist.png}
+  \caption{True top-$3$ accuracy of the network $p^3$ (solid) and its confidence $\pi^3$ (dashed), averaged over the outdoor cells
+  in bands of $15$\,m of distance from the BS, for $\sigma = 40$\,m (left) and $\sigma = 25$\,m (right), with noise at $15$\,dB (top)
+  and without noise (bottom). Red: the network is over-confident ($\pi^3 > p^3$); blue: under-confident. Dotted line: distance
+  $\sigma$ from the BS.}
+  \label{fig:conf_vs_dist}
+\end{figure}
+
+Table~\ref{tab:train_density} and Figure~\ref{fig:train_density} show that the network learns best where its training data are
+dense. Within $25$\,m of the BS the gap between $p^3$ and the ceiling closes from $0.31$ to $0.13$: with fewer samples the network
+misplaces the borders between beams, which change every few metres close to the BS, and with more it places them correctly (the blue
+cells). Elsewhere the gap almost doubles, from $0.12$ to $0.22$ (the red bands, along the borders between beams far from the BS), and
+$\XR^3$ shrinks from $39\%$ to $34\%$ of $P_X$. Comparing with the ceiling rather than with $p^3$ itself separates the effect of the
+data from that of the channel, since the cells near the BS also have the highest SNR.
+
+Figure~\ref{fig:sigma_sweep} repeats the comparison for $\sigma = 15$, $25$, $40$, $60$\,m and a
+uniform training density; since it compares training procedures, each $\sigma$ is trained $5$ times. The change is abrupt: with
+$\sigma = 40$ and $60$\,m the network is as good as with a uniform training density (Spearman correlation about $0.8$, $\XR^3$ covering
+about $41\%$), while with $\sigma = 15$\,m its confidence no longer orders the positions at all (Spearman correlation about $-0.1$) and
+two thirds of the plug-in region lie outside $\XR^3$. The network breaks down when the training data stop covering the streets far
+from the BS. We use $\sigma = 25$\,m, in this transition: trusting the confidence of the network is no longer safe, but it still
+carries information, and the calibration has a real job to do. The same transition appears after the calibration (panels
+(c)--(e)): for $\sigma \ge 40$\,m LTT certifies about $40\%$ of $P_X$ and the adaptive rule needs about $30$ beams, for $\sigma = 25$\,m
+about $20\%$ and $43$ beams, and for $\sigma = 15$\,m LTT certifies almost nothing and every user does the full sweep. The outage stays
+below $\delta$ for every $\sigma$.
+
+\paragraph{Accuracy and confidence of the network.} Figure~\ref{fig:conf_vs_dist} shows, as a function of the distance from the
+BS, the true top-$3$ accuracy of the network, $p^3$, and the accuracy it claims, its confidence $\pi^3$, averaged over the users.
+Two things stand out.
+
+First, the network learns best where it has more data. With noise, the network trained with $\sigma = 25$\,m reaches a top-$3$
+accuracy of $0.86$ within $15$\,m of the BS, against $0.69$ with $\sigma = 40$\,m, whose samples are more spread out. The price is
+paid far from the BS, where the narrower Gaussian leaves the streets almost without training data: beyond $60$\,m the accuracy
+falls to $0.19$--$0.31$ with $\sigma = 25$\,m, against $0.29$--$0.45$ with $\sigma = 40$\,m. Without noise the two networks are
+about equally good near the BS ($0.88$ and $0.86$), but the gap far from it is even larger ($0.44$--$0.60$ against about $0.81$).
+
+Second, the confidence of the network does not follow its accuracy where it was not trained. With $\sigma = 25$\,m and noise, the
+two agree within $60$\,m of the BS, but beyond it the accuracy drops while the confidence does not: the network claims
+$0.54$--$0.60$ where it reaches $0.19$--$0.31$. Without noise the gap is larger, $0.78$--$0.86$ claimed against $0.44$--$0.60$
+reached, and it comes from the network alone, since the best possible accuracy stays above $0.9$ at every distance; near the BS the
+network is instead slightly cautious, by about $0.05$. With $\sigma = 40$\,m and noise, the confidence follows the accuracy at
+every distance. Without noise its averages also match, but only band by band: position by position the network still orders
+the users poorly (Spearman correlation $0.34$), because over- and under-estimates cancel within each band.
+
+This is the setting in which a calibration is needed. The plug-in rule takes the confidence at face value, and declares reliable
+every position with $\pi^3(x) \ge p_R$. With noise and $\sigma = 25$\,m, $11\%$ of the plug-in region lies outside $\XR^3$, against
+$2\%$ with $\sigma = 40$\,m; without noise the share is $37\%$, and even $30\%$ with $\sigma = 40$\,m. Yet the confidence is not
+useless: it still orders the positions reasonably well with noise (Spearman correlation $0.59$ with $p^3$ for $\sigma = 25$\,m,
+against $0.78$ for $\sigma = 40$\,m). LTT uses exactly this. It keeps the ordering given by $\pi^3$, but chooses the threshold from
+labelled calibration data, drawn where the users are, rather than from the values of $\pi^3$ themselves. Its guarantee therefore
+holds however wrong the confidence is, and the region it selects is as large as the ordering of the network allows. A non-uniform
+training density, as in a real measurement campaign, is thus the case where LTT matters: with $\sigma = 40$\,m and noise, trusting
+the network would already be almost safe, while with $\sigma = 25$\,m it is not.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_sigma_sweep.png}
+  \caption{Width $\sigma$ of the Gaussian training density around the BS, from $15$\,m to a uniform density (unif.), with noise at
+  $15$\,dB and $k = 3$: mean $\pm$ standard deviation over $5$ trainings of the network for each $\sigma$. (a) Success probability of the
+  network near the BS and elsewhere, and size of $\XR^3$. (b) Quality of the score $\pi^3$. (c) Region selected by LTT-FST on $\ell_{FI}$
+  ($\alpha = 0.03$, $500$ calibration sets): size, IoU with $\XR^3$, outage. (d) Failure rate of the reduced sweep inside that region,
+  near the BS and far from it. (e) Mean number of beams per user of the adaptive rule (LTT-FST, $\alpha = 0.03$), of the ideal rule
+  $k^\star$ and of the best fixed rule. Grey band: $\sigma = 25$\,m, used in the results.}
+  \label{fig:sigma_sweep}
+\end{figure}
+
+\paragraph{Calibration.} We calibrate the region of the network with LTT as in Section~\ref{sec:ltt}, separately in the two
+cases, for $k = 3$, $p_R = 0.9$ and $\delta = 0.1$. The calibration reservoir is $20{,}000$ samples from the truth realisations (one
+realisation and one noise draw each), from which $500$ calibration sets of $n = 2000$ samples are drawn; Hoeffding--Bentkus
+p-values; LTT with fixed-sequence testing (FST) on $\ell_{FI}$ from $\lambda = 0$ upward, and Bonferroni or ordered FST on $\bar\ell$; the
+largest certified $\lambda$, the empty set if none. FST on $\ell_{FI}$ needs nothing else: $\ell_{FI}$ is non-decreasing in $\lambda$, so the
+tests simply start at $\lambda = 0$. The procedures on $\bar\ell$ need two choices made in advance, because $\bar\ell$ is U-shaped: the start of
+the ordered FST, at the minimiser $\lambda_{lo}$ of the risk, and the $10$ values of the Bonferroni grid, from $\lambda_{lo}$ to where the risk
+reaches $0.1$. Making these choices on the calibration set itself would make the tested values depend on the data that test them,
+and the guarantee would be lost. They are made on a separate \emph{setup set} of $10{,}000$ samples, drawn like the calibration data
+(uniform positions) but from the training realisations, so that it shares no cars with the calibration sets. Its distribution does
+not affect the validity of LTT, only its power: the choices are good only if the setup set resembles the users, which is why it is
+uniform rather than drawn like the training data of the network. In a real system it would be a small part of the deployment data
+held back before calibration. Naive (the largest $\lambda$ with empirical risk at most $\alpha$) and plug-in ($\lambda = 1 - p_R$) are the baselines. Each
+selected region is compared with the true $\XR^3$ on $20{,}000$ evaluation points: \emph{outage}, the share of calibration sets whose
+true risk exceeds $\alpha$ (at most $\delta$ for LTT), its size, its false inclusion $P_X(\XRhat \setminus \XR)$ and its IoU with $\XR$.
+
+\paragraph{Levels.} As in~\cite{farzaneh2026ltt}, one level per loss is fixed as the requirement, the same in both cases. The two
+losses have different scales and cannot share one level. $\ell_{FI}$ has no floor (the empty region has risk $0$) and
+$\E\ell_{FI} = p_R\,\P(X \in \XRhat, Y = 0)$, so $\alpha = 0.03$ allows about $3\%$ of the users inside the region with a failed reduced
+sweep, against a failure rate of the top-$3$ sweep over the whole area of $54\%$ with noise and $33\%$ without. $\bar\ell$ instead has a
+floor: $\E\bar\ell(\lambda) = \mathcal R(\lambda) + C \ge C + \mathcal R^*$, $\mathcal R^* = \min_\lambda \mathcal R(\lambda)$, where $C$ is paid even by $\XR$,
+because each label is one random draw, and $\mathcal R^*$ because no threshold on $\pi^k$ gives exactly $\XR$. The floor is $0.037$ with
+noise ($C = 0.017$, $\mathcal R^* = 0.020$) and $0.067$ without ($C = 0.025$, $\mathcal R^* = 0.042$): larger without noise, mostly through
+$\mathcal R^*$, because there $\pi^3$ orders the positions poorly. A level below the floor cannot be certified by any procedure (at
+$\alpha = 0.06$, for example, every procedure on $\bar\ell$ returns the empty set without noise). We use $\alpha = 0.08$, above the floor in
+both cases; it bounds the true risk by $\mathcal R \le \alpha - C$, that is $0.063$ with noise and $0.055$ without. Levels such as $0.1$ or
+$0.2$, natural for a classification error, would be loose here: at $\alpha = 0.3$ without noise the whole area satisfies the
+requirement on $\ell_{FI}$.
+
+\begin{table}[t]
+  \centering
+  \caption{LTT on the street-canyon dataset, $k = 3$, $\delta = 0.1$, $500$ calibration sets of $n = 2000$: means over the sets.
+  Outage: share of the sets whose true risk exceeds $\alpha$; empty: share of the sets with nothing certified. $\XR^3$ covers
+  $0.34$ (noise) and $0.50$ (no noise) of $P_X$.}
+  \label{tab:powermap_ltt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llcccccccccc}
+    \hline
+    & & \multicolumn{5}{c}{noise, $15$\,dB} & \multicolumn{5}{c}{no noise} \\
+    method & $\alpha$ & outage & empty & size & false in & IoU & outage & empty & size & false in & IoU \\
+    \hline
+    plug-in                & --     & --     & $0$ & $0.22$ & $0.025$ & $0.54$ & --     & $0$    & $0.43$ & $0.158$ & $0.41$ \\
+    Naive, $\ell_{FI}$      & $0.03$ & $0.64$ & $0$ & $0.27$ & $0.040$ & $0.60$ & $0.61$ & $0$    & $0.23$ & $0.075$ & $0.27$ \\
+    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.07$ & $0$ & $0.24$ & $0.031$ & $0.57$ & $0.06$ & $0$    & $0.20$ & $0.062$ & $0.24$ \\
+    Naive, $\bar\ell$       & $0.08$ & $0.77$ & $0$ & $0.38$ & $0.103$ & $0.63$ & $0.65$ & $0$    & $0.26$ & $0.089$ & $0.29$ \\
+    Bonferroni, $\bar\ell$  & $0.08$ & $0.00$ & $0$ & $0.31$ & $0.061$ & $0.62$ & $0$    & $0.87$ & $0.01$ & $0.003$ & $0.01$ \\
+    ordered FST, $\bar\ell$ & $0.08$ & $0.08$ & $0$ & $0.34$ & $0.079$ & $0.63$ & $0.00$ & $0.00$ & $0.11$ & $0.035$ & $0.14$ \\
+    \hline
+  \end{tabular}}
+\end{table}
+
+\paragraph{Results of the calibration.} Table~\ref{tab:powermap_ltt}. In both cases LTT keeps the outage below $\delta$ (at most
+$0.08$) and Naive does not ($0.61$--$0.77$). What the network decides is how large the certified region can be. Far from the BS,
+where it has no training data, the network is over-confident. With noise, however, its confidence there stays around $0.6$, below
+$p_R$, so few of these positions enter the plug-in region: it covers $0.22$ of $P_X$, of which $0.025$ lies outside $\XR^3$, and LTT-FST on $\ell_{FI}$ stops at $\hat\lambda = 0.13$,
+slightly above the plug-in value $0.1$, and certifies $0.24$ of $P_X$ against $0.34$ for $\XR^3$ ($0.31$--$0.34$ on $\bar\ell$). Its IoU,
+$0.57$--$0.63$, is close to the best of any threshold on $\pi^3$ ($0.64$): the region is limited by the score, not by the calibration.
+Without noise the over-confidence dominates and the score is much worse (on the evaluation points, Spearman correlation $0.31$ with $p^3$,
+against $0.59$ with noise; $37\%$ of the plug-in region outside $\XR^3$, against $11\%$). The threshold that minimises the true risk gives the empty region: including
+positions by their confidence costs more than it gains. LTT-FST on $\ell_{FI}$ shrinks the plug-in region from $0.43$ to $0.20$ of $P_X$,
+with an IoU of only $0.24$; on $\bar\ell$, just above its floor, Bonferroni returns the empty set in $87\%$ of the sets and the ordered
+FST certifies $0.11$. The calibration keeps the risk bounded, but recovering $\XR^3$ would need a score that reflects where the
+network has been trained.
+
+With $\sigma = 40$\,m (Table~\ref{tab:powermap_ltt_s40}) the network is better calibrated with noise: its plug-in region has only
+$0.005$ of $P_X$ falsely included, and LTT-FST enlarges it from $0.25$ to $0.37$ of $P_X$, with an IoU of $0.75$, close to the best of
+any threshold ($0.76$). Without noise even this network is over-confident ($30\%$ of the plug-in region lies outside $\XR^3$, against
+$37\%$ with $\sigma = 25$\,m), and LTT-FST shrinks the plug-in region from $0.46$ to $0.35$ of $P_X$, with an IoU of $0.39$ against
+$0.24$ with $\sigma = 25$\,m. On $\bar\ell$ the level $0.08$ is again just above the floor ($0.069$), and Bonferroni certifies nothing in
+$99\%$ of the sets, the ordered FST in $54\%$. The training density changes how much LTT can certify, not whether the guarantee holds:
+the outage stays at most $0.04$.
+
+\begin{table}[t]
+  \centering
+  \caption{As Table~\ref{tab:powermap_ltt}, for the network trained with $\sigma = 40$\,m. $\XR^3$ covers $0.39$ (noise) and $0.61$
+  (no noise) of $P_X$; the floor of $\bar\ell$ is $0.034$ and $0.069$.}
+  \label{tab:powermap_ltt_s40}
+  \begin{tabular}{llcccccccc}
+    \hline
+    & & \multicolumn{4}{c}{noise, $15$\,dB} & \multicolumn{4}{c}{no noise} \\
+    method & $\alpha$ & outage & empty & size & IoU & outage & empty & size & IoU \\
+    \hline
+    plug-in                 & --     & --     & $0$ & $0.25$ & $0.61$ & --     & $0$    & $0.46$ & $0.43$ \\
+    Naive, $\ell_{FI}$      & $0.03$ & $0.53$ & $0$ & $0.39$ & $0.75$ & $0.24$ & $0$    & $0.39$ & $0.40$ \\
+    LTT-FST, $\ell_{FI}$    & $0.03$ & $0.04$ & $0$ & $0.37$ & $0.75$ & $0.01$ & $0$    & $0.35$ & $0.39$ \\
+    Bonferroni, $\bar\ell$  & $0.08$ & $0.00$ & $0$ & $0.44$ & $0.76$ & $0$    & $0.99$ & $0.00$ & $0.00$ \\
+    ordered FST, $\bar\ell$ & $0.08$ & $0.01$ & $0$ & $0.46$ & $0.75$ & $0$    & $0.54$ & $0.13$ & $0.16$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+Retraining the network changes these numbers but not the
+conclusions: over $5$ trainings with $\sigma = 25$\,m, $\XR^3$ covers $0.33$--$0.37$ of $P_X$ with noise and the LTT-FST region
+$0.19$--$0.24$, and LTT keeps the outage at most $0.07$ for every network.
+
+\paragraph{Where the risk is.} The guarantee of LTT is marginal: it bounds the risk averaged over $P_X$, not in every part of the
+area. To see how the risk is spread, we evaluate the region selected by LTT-FST on $\ell_{FI}$ in each of the $500$ calibration sets
+separately in four bands of distance from the BS (Table~\ref{tab:local_risk}). In each band we report the failure rate of the
+reduced sweep inside the region, $\E[1 - p^3(X) \mid X \in \XRhat]$, which would be at most $1 - p_R = 0.1$ for $\XRhat = \XR^3$, and the
+local risk $p_R\,\P(X \in \XRhat, Y = 0 \mid X \in \text{band})$, the quantity bounded by $\alpha$, restricted to the band.
+
+\begin{table}[t]
+  \centering
+  \caption{Local risk of the region selected by LTT-FST on $\ell_{FI}$ ($\alpha = 0.03$, $k = 3$, noise at $15$\,dB), in bands of distance
+  from the BS: failure rate of the reduced sweep inside $\XRhat$, local risk $p_R\,\P(X \in \XRhat, Y = 0 \mid \text{band})$, and share of the
+  $500$ calibration sets in which the local risk exceeds $\alpha$. Means over the sets.}
+  \label{tab:local_risk}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lccccccc}
+    \hline
+    & & \multicolumn{3}{c}{$\sigma = 40$\,m} & \multicolumn{3}{c}{$\sigma = 25$\,m} \\
+    distance from the BS & share of $P_X$ & failure rate in $\XRhat$ & local risk & local risk $> \alpha$
+                         & failure rate in $\XRhat$ & local risk & local risk $> \alpha$ \\
+    \hline
+    $0$--$25$\,m   & $0.07$ & $0.07$ & $0.029$ & $0.30$ & $0.05$ & $0.027$ & $0.39$ \\
+    $25$--$50$\,m  & $0.22$ & $0.07$ & $0.045$ & $0.94$ & $0.02$ & $0.006$ & $0$    \\
+    $50$--$75$\,m  & $0.33$ & $0.06$ & $0.016$ & $0$    & $0.10$ & $0.018$ & $0$    \\
+    above $75$\,m  & $0.39$ & $0.09$ & $0.019$ & $0$    & $0.24$ & $0.040$ & $0.98$ \\
+    \hline
+    whole area     & $1$    & $0.07$ & $0.024$ & $0.04$ & $0.11$ & $0.024$ & $0.07$ \\
+    \hline
+  \end{tabular}}
+\end{table}
+
+Over the whole area the two cases have the same risk ($0.024$) and both keep the outage below $\delta$, but the risk is concentrated
+where the network is weak, and where this is depends on its training data. With $\sigma = 40$\,m it lies close to the BS, where the
+borders between beams are dense and the network misplaces some of them: between $25$ and $50$\,m from the BS the local risk exceeds
+$\alpha$ in $94\%$ of the calibration sets. With $\sigma = 25$\,m this area is learned well ($2\%$ failures), and the risk moves far from
+the BS, where the network has no data: beyond $75$\,m users inside the region fail in $24\%$ of the sweeps, and the local risk exceeds
+$\alpha$ in $98\%$ of the sets. In both cases the unreliable areas are compensated by large, well-learned areas where the region is
+much safer than required. A single threshold on $\pi^3$ cannot separate the two, because the network is equally confident in both.
+The guarantee therefore holds for the average user, not for every area. A local guarantee would need either a separate calibration
+per area, with fewer calibration samples in each, or a score that reflects where the network has been trained. The same
+concentration appears for the procedures on $\bar\ell$, whose guarantee, however, is on $\bar\ell$ and not on $\ell_{FI}$.
+
+\paragraph{Adaptive number of beams.} Instead of a fixed $k$, every position can get its own number of beams. With one threshold
+$\lambda$ shared by every $k$,
+\[
+  \hat k_\lambda(x) = \min\{k \in \mathcal K : 1 - \pi^k(x) \le \lambda\}, \qquad \mathcal K = \{1, \dots, 32\},
+\]
+and the full sweep of all $M = 64$ beams if no $k \in \mathcal K$ qualifies: the user at $x$ sweeps the $\hat k(x)$ most probable beams of
+the network. The regions $\{x : \hat k_\lambda(x) = k\}$ partition the area by number of beams (Figure~\ref{fig:powermap_adaptive}).
+The loss is the failure of a reduced sweep,
+\[
+  \ell_{\mathrm{ad}}(x, y; \lambda) = p_R\,\I\{\hat k_\lambda(x) < M\}\,\I\{y \notin B^{\hat k_\lambda(x)}(x)\},
+\]
+the false-inclusion loss of the adaptive rule. A larger $\lambda$ gives a smaller $\hat k$ at every position and the sets $B^k$ are nested,
+so $\ell_{\mathrm{ad}}$ is non-decreasing in $\lambda$: FST from $\lambda = 0$ upward certifies $\E\ell_{\mathrm{ad}}(\hat\lambda) \le \alpha$ with
+probability at least $1 - \delta$, with one test per value of $\lambda$ and no correction over $k$. The largest certified $\lambda$ gives the
+fewest beams. The grid of $\lambda$ is refined near $0$ (logarithmic from $10^{-12}$ to $0.0025$), where $\pi^{32}$ saturates; for the same
+reason the confidence is computed in double precision, since in single precision $1 - \pi^{32}$, often below $10^{-6}$, is rounded
+to $0$ for $15$--$19\%$ of the samples. We use $\alpha = 0.03$,
+the level of $\ell_{FI}$ for a fixed $k$, since the loss is the same event, a failed reduced sweep, and the same $500$ calibration sets.
+
+In the simulation we also know the \emph{ideal} rule $k^\star(x) = \min\{k \in \mathcal K : p^k(x) \ge p_R\}$ (the full sweep if none), the
+fewest beams of the network's ranking that meet $p_R$ at $x$. Plug-in, $\lambda = 1 - p_R$, is the smallest $k$ with $\pi^k(x) \ge p_R$: the
+ideal rule with the confidence of the network in place of the unknown $p$, that is, what the confidence promises. Plug-in and $k^\star$
+target $p^k(x) \ge p_R$ at every position rather than an average level $\alpha$, so they are compared through the share of positions where
+the chosen number of beams meets the target. The fixed rules sweep the top $k = 3$ or $5$ beams inside their LTT-FST region of $\ell_{FI}$
+at the same $\alpha$, and all $64$ outside.
+
+\begin{table}[t]
+  \centering
+  \caption{Adaptive number of beams on the street-canyon dataset, $\alpha = 0.03$, $\delta = 0.1$, $500$ calibration sets of
+  $n = 2000$: mean number of beams swept per user (out of $64$), true risk of the failed reduced sweep, outage, and share of $P_X$ where
+  the chosen number of beams meets $p^{\hat k}(x) \ge p_R$ (or the full sweep is used).}
+  \label{tab:powermap_adaptive}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lcccccccc}
+    \hline
+    & \multicolumn{4}{c}{noise, $15$\,dB} & \multicolumn{4}{c}{no noise} \\
+    rule & beams & risk & outage & target met & beams & risk & outage & target met \\
+    \hline
+    ideal $k^\star$ (truth)         & $28.5$ & $0.018$ & --     & $1$    & $9.1$  & $0.037$ & --     & $1$    \\
+    plug-in ($\lambda = 1 - p_R$)    & $11.5$ & $0.271$ & --     & $0.50$ & $4.3$  & $0.212$ & --     & $0.59$ \\
+    Naive, adaptive                 & $39.0$ & $0.029$ & $0.31$ & $0.94$ & $37.8$ & $0.029$ & $0.34$ & $0.94$ \\
+    LTT-FST, adaptive               & $41.2$ & $0.024$ & $0.01$ & $0.95$ & $43.0$ & $0.023$ & $0.01$ & $0.95$ \\
+    LTT-FST, fixed $k = 5$          & $47.5$ & $0.024$ & $0.05$ & --     & $51.5$ & $0.022$ & $0.00$ & --     \\
+    LTT-FST, fixed $k = 3$          & $49.3$ & $0.024$ & $0.07$ & --     & $52.1$ & $0.023$ & $0.06$ & --     \\
+    \hline
+  \end{tabular}}
+\end{table}
+
+\paragraph{Results of the adaptive rule.} Table~\ref{tab:powermap_adaptive}. LTT keeps the outage of the adaptive rule at most
+$0.01$, while Naive fails in $31\%$ and $34\%$ of the calibration sets, and at the same level and with the same guarantee the
+adaptive rule sweeps fewer beams than the best fixed $k$: $41.2$ against $47.5$ with noise ($13\%$ fewer) and $43.0$ against $51.5$
+without ($16\%$ fewer). Both are still far from the ideal rule ($28.5$ and $9.1$ beams). The reason is the over-confidence of the network far from
+the BS, which harms the adaptive rule much more than a fixed $k$. Plug-in has a true risk of $0.27$ with noise and $0.21$ without:
+about $30\%$ and $24\%$ of the users do a reduced sweep and miss the best beam, and the target is met at only $50\%$ and $59\%$ of
+$P_X$. With a fixed $k$, a position where the network is wrongly confident is only wrongly included, and every other position keeps
+the full sweep. With the adaptive rule every position gets a number of beams, and the full sweep is used only where the network is
+unsure even with $32$ beams. Far from its training data the network is confident at every $k$, so plug-in sweeps only $11.5$ beams
+per user on average with noise, where the ideal rule needs the full sweep at $39\%$ of $P_X$: beyond $75$\,m from the BS it gives the
+users $14$ beams on average where the ideal rule needs $47$, and only $1\%$ of them receive the full sweep, against $70\%$ for the
+ideal rule. LTT corrects this with a
+very small $\hat\lambda$, which sends most of the area far from the BS to the full sweep (Figure~\ref{fig:powermap_adaptive}). The gap to
+$k^\star$ is due to the score more than to the level: at $\alpha = 0.05$ LTT still sweeps $36.2$ beams with noise and $31.6$ without.
+
+With $\sigma = 40$\,m (Table~\ref{tab:powermap_adaptive_s40}) the adaptive rule comes close to the ideal rule: it needs $29.9$ beams
+with noise against $27.0$, and $11.6$ without noise against $4.5$, and it saves $19\%$ and $69\%$ of the beams of the best fixed $k$
+($37.0$ and $37.2$). Plug-in is still not safe (true risk $0.059$ and $0.087$, above $\alpha$), but LTT needs only a small correction:
+$\hat\lambda = 0.028$ with noise and $0.001$ without, that is, the network must claim $97.2\%$ and $99.9\%$, against $99.96\%$ and
+$99.99995\%$ with $\sigma = 25$\,m. The adaptive rule thus gains the most when the score is good, and relies the most on the
+calibration when it is not.
+
+\begin{table}[t]
+  \centering
+  \caption{As Table~\ref{tab:powermap_adaptive}, for the network trained with $\sigma = 40$\,m.}
+  \label{tab:powermap_adaptive_s40}
+  \begin{tabular}{lcccccccc}
+    \hline
+    & \multicolumn{4}{c}{noise, $15$\,dB} & \multicolumn{4}{c}{no noise} \\
+    rule & beams & risk & outage & target met & beams & risk & outage & target met \\
+    \hline
+    ideal $k^\star$ (truth)         & $27.0$ & $0.020$ & --     & $1$    & $4.5$  & $0.042$ & --     & $1$    \\
+    plug-in ($\lambda = 1 - p_R$)    & $25.2$ & $0.059$ & --     & $0.84$ & $3.9$  & $0.087$ & --     & $0.68$ \\
+    Naive, adaptive                 & $28.5$ & $0.031$ & $0.55$ & $0.91$ & $10.2$ & $0.027$ & $0.16$ & $0.94$ \\
+    LTT-FST, adaptive               & $29.9$ & $0.024$ & $0.05$ & $0.94$ & $11.6$ & $0.022$ & $0.01$ & $0.96$ \\
+    LTT-FST, fixed $k = 5$          & $37.0$ & $0.024$ & $0.03$ & --     & $37.2$ & $0.022$ & $0.02$ & --     \\
+    LTT-FST, fixed $k = 3$          & $41.4$ & $0.024$ & $0.04$ & --     & $42.5$ & $0.023$ & $0.01$ & --     \\
+    \hline
+  \end{tabular}
+\end{table}
+
+\paragraph{Certifying the sets and the rule.} The adaptive rule is built from the whole family of sets
+$\XRhat^k(\lambda) = \{x : \pi^k(x) \ge 1 - \lambda\}$, $k \in \mathcal K$, with one shared $\lambda$, and two different guarantees can
+be asked of it. The first is on the sets: every $\XRhat^k$ is a safe region for its own top-$k$ sweep, simultaneously,
+\begin{equation}\label{eq:pac_sets}
+  \P_{\Dcal}\Bigl(\max_{k \in \mathcal K} \mathrm{R}^k_{\mathrm{FI}}\bigl(\XRhat^k(\hat\lambda)\bigr) \le \alpha\Bigr) \ge 1 - \delta,
+  \qquad
+  \mathrm{R}^k_{\mathrm{FI}}\bigl(\XRhat^k(\lambda)\bigr) = p_R\,\P\bigl(X \in \XRhat^k(\lambda),\ b^\star \notin B^k(X)\bigr),
+\end{equation}
+the false-inclusion form of~\eqref{eq:pac} for all $k$ at once. The second is on the rule: the users who do a reduced sweep with
+their own $\hat k(x)$ rarely miss the best beam,
+\begin{equation}\label{eq:pac_rule}
+  \P_{\Dcal}\bigl(\mathcal R_{\mathrm{ad}}(\hat\lambda) \le \alpha\bigr) \ge 1 - \delta,
+  \qquad \mathcal R_{\mathrm{ad}}(\lambda) = \E\,\ell_{\mathrm{ad}}(\lambda),
+\end{equation}
+which is what LTT on $\ell_{\mathrm{ad}}$ certifies.
+
+The guarantee~\eqref{eq:pac_sets} is given by the multi-objective framework of~\cite[Ch.~5]{farzaneh2026ltt}. There, a
+hyperparameter is reliable if $L_C$ risks satisfy $\mathcal R_l(\lambda) \le \alpha_l$ for all $l$; the null hypothesis of $\lambda$ is
+that at least one of them is violated, and $p_\lambda = \max_l p_{l,\lambda}$ is a valid p-value for it~\cite[Lemma~5.1]{farzaneh2026ltt},
+so that FST on $p_\lambda$ gives $\P(\mathcal R_l(\hat\lambda) \le \alpha_l\ \forall l) \ge 1 - \delta$. With one constraint
+$\mathrm{R}^k_{\mathrm{FI}} \le \alpha$ per $k \in \mathcal K$, this is~\eqref{eq:pac_sets}, and it holds in the experiments: the share
+of the calibration sets in which some $\mathrm{R}^k_{\mathrm{FI}}$ exceeds $\alpha$ is at most $0.04$ (Table~\ref{tab:adaptive_multi}).
+
+The guarantee on the sets, however, does not imply the guarantee on the rule, because the users who sweep $k$ beams are not
+those of $\XRhat^k(\lambda)$. They are only the \emph{ring}
+\[
+  D_k(\lambda) = \{x : \hat k_\lambda(x) = k\} = \XRhat^k(\lambda) \setminus \XRhat^{k-1}(\lambda),
+\]
+and the risk of the rule is the sum of the risks of the rings,
+\[
+  \mathcal R_{\mathrm{ad}}(\lambda) = \sum_{k \in \mathcal K} p_R\,\P\bigl(X \in D_k(\lambda),\ b^\star \notin B^k(X)\bigr).
+\]
+Two effects separate it from the risks of the sets. First, $\mathrm{R}^k_{\mathrm{FI}}$ averages the failures of the top-$k$ sweep over
+all of $\XRhat^k$, and most of $\XRhat^k$ is made of positions that are already in $\XRhat^{k-1}$: there fewer beams are enough, and
+$k$ beams almost never fail. The ring contains the other positions, those where $k - 1$ beams were not enough, which are the
+hardest of $\XRhat^k$, so a safe set can hide an unsafe ring. Second, even though the risk of each ring is at most
+$\mathrm{R}^k_{\mathrm{FI}}$, the rings add up: $\mathcal R_{\mathrm{ad}} \le \sum_k \mathrm{R}^k_{\mathrm{FI}} \le |\mathcal K|\,\alpha$,
+so~\eqref{eq:pac_sets} bounds the risk of the rule only by $32\,\alpha$. Table~\ref{tab:adaptive_rings} shows both effects at the
+threshold certified by~\eqref{eq:pac_sets} alone ($\sigma = 25$\,m, noise): the set $\XRhat^{16}$ contains $37\%$ of the users, who
+would fail with $16$ beams in $4.8\%$ of the sweeps, but the $0.7\%$ of the users who actually sweep $16$ beams fail in $16.9\%$ of
+them; every $\mathrm{R}^k_{\mathrm{FI}}$ is at most $0.022$, but the risks of the rings add up to $\mathcal R_{\mathrm{ad}} = 0.039 > \alpha$.
+Over the $500$ calibration sets, calibrating on the sets alone sweeps fewer beams than LTT on $\ell_{\mathrm{ad}}$, but the risk of the rule
+exceeds $\alpha$ in $97$--$100\%$ of the sets.
+
+\begin{table}[t]
+  \centering
+  \caption{Sets against rings of the adaptive rule, at the threshold $\lambda = 2 \cdot 10^{-3}$ certified by~\eqref{eq:pac_sets} alone
+  ($\sigma = 25$\,m, noise at $15$\,dB), on the evaluation points. Failure rate: share of failed sweeps of $k$ beams among the users
+  of the set.}
+  \label{tab:adaptive_rings}
+  \begin{tabular}{rcccccc}
+    \hline
+    & \multicolumn{3}{c}{set $\XRhat^k(\lambda)$} & \multicolumn{3}{c}{ring $D_k(\lambda)$} \\
+    $k$ & share of users & failure rate & $\mathrm{R}^k_{\mathrm{FI}}$ & share of users & failure rate & risk \\
+    \hline
+    $5$  & $0.153$ & $0.050$ & $0.007$ & $0.070$ & $0.088$ & $0.006$ \\
+    $12$ & $0.329$ & $0.046$ & $0.014$ & $0.016$ & $0.115$ & $0.002$ \\
+    $16$ & $0.366$ & $0.048$ & $0.016$ & $0.007$ & $0.169$ & $0.001$ \\
+    $32$ & $0.541$ & $0.045$ & $0.022$ & $0.008$ & $0.092$ & $0.001$ \\
+    \hline
+    all $k \in \mathcal K$ & & & $\max_k \mathrm{R}^k_{\mathrm{FI}} = 0.022$ & & & $\mathcal R_{\mathrm{ad}} = 0.039$ \\
+    \hline
+  \end{tabular}
+\end{table}
+
+Both guarantees are obtained at once by adding the rule to the constraints: with $L_C = |\mathcal K| + 1$ risks,
+$\mathrm{R}^1_{\mathrm{FI}}, \dots, \mathrm{R}^{32}_{\mathrm{FI}}$ and $\mathcal R_{\mathrm{ad}}$, all at level $\alpha$, the combined
+p-value $p_\lambda = \max\bigl(\max_k p_{k,\lambda},\ p_{\mathrm{ad},\lambda}\bigr)$ is valid by the same lemma, and FST from $\lambda = 0$
+gives~\eqref{eq:pac_sets} and~\eqref{eq:pac_rule} simultaneously, with probability at least $1 - \delta$. In all four cases and in each
+of the $500$ calibration sets, this procedure stops at the same $\hat\lambda$ as LTT on $\ell_{\mathrm{ad}}$ alone: the constraint of the rule is
+the binding one, and at its $\hat\lambda$ the largest $\mathrm{R}^k_{\mathrm{FI}}$ is only $0.012$--$0.015$. The sets are thus certified at no
+cost, and the results of Tables~\ref{tab:powermap_adaptive} and~\ref{tab:powermap_adaptive_s40} hold with~\eqref{eq:pac_sets} as well.
+The price of the shared threshold is paid by the sets of small $k$: $\hat\lambda$ is set by the rule, and with $\sigma = 25$\,m it is so
+small that $\XRhat^3$ covers only $0.7\%$ of $P_X$ with noise, against $24\%$ when $k = 3$ is calibrated alone
+(Table~\ref{tab:powermap_ltt}); with $\sigma = 40$\,m, $16\%$ against $37\%$. The family is certified as a whole, but a system that uses
+a single fixed $k$ should calibrate it on its own.
+
+Finally, the same framework can bound each region of the rule separately, if the constraints are put on the rings rather than on
+the sets. Grouping the numbers of beams into $G = 7$ regions ($1$, $2$, $3$, $4$--$5$, $6$--$10$, $11$--$20$, $21$--$32$), the joint
+risks $\mathcal R_g(\lambda) = p_R\,\P(\hat k_\lambda(X) \in g,\ b^\star \notin B^{\hat k_\lambda(X)}(X)) \le \alpha / G$ add up to
+$\mathcal R_{\mathrm{ad}} \le \alpha$, with no region above $\alpha / G$. The split of $\alpha$ must be fixed before calibration, however,
+and an equal split wastes most of it: the certified rules have a total risk of only $0.001$--$0.003$ and sweep $47$--$64$ beams. A
+truly local guarantee, $\P(b^\star \notin B^{\hat k}(X) \mid \hat k(X) \in g) \le \varepsilon$, can be written as the risk
+$\E[\I\{\hat k_\lambda(X) \in g\}\,\I\{\text{miss}\} + \varepsilon\,(1 - \I\{\hat k_\lambda(X) \in g\})] = \varepsilon - \P(g)\,(\varepsilon - \P(\text{miss} \mid g)) \le \varepsilon$,
+but its margin below $\varepsilon$ is proportional to the size of the region: at $\lambda = 0$ every region is almost empty, the p-value is
+$1$, and with $n = 2000$ nothing is certified, for $\varepsilon = \alpha / p_R$ as for $\varepsilon = 1 - p_R$. As for a fixed $k$, a local
+guarantee needs enough calibration data in every region; the rule calibrated on $\ell_{\mathrm{ad}}$ has a marginal guarantee, and its worst
+region fails in $3$--$11\%$ of the sweeps.
+
+\begin{table}[t]
+  \centering
+  \caption{Adaptive rule with one shared $\lambda$ and different constraints, $\alpha = 0.03$, $\delta = 0.1$, $500$ calibration sets
+  of $n = 2000$: mean number of beams per user, share of the sets in which the risk of the rule exceeds $\alpha$ (rule) and in which
+  some set has $\mathrm{R}^k_{\mathrm{FI}} > \alpha$ (sets, the failure of~\eqref{eq:pac_sets}).}
+  \label{tab:adaptive_multi}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lcccccccccccc}
+    \hline
+    & \multicolumn{6}{c}{$\sigma = 25$\,m} & \multicolumn{6}{c}{$\sigma = 40$\,m} \\
+    & \multicolumn{3}{c}{noise} & \multicolumn{3}{c}{no noise} & \multicolumn{3}{c}{noise} & \multicolumn{3}{c}{no noise} \\
+    constraints & beams & rule & sets & beams & rule & sets & beams & rule & sets & beams & rule & sets \\
+    \hline
+    rule, $\mathcal R_{\mathrm{ad}} \le \alpha$                                   & $41.2$ & $0.01$ & $0$    & $43.0$ & $0.01$ & $0$    & $29.9$ & $0.05$ & $0$    & $11.6$ & $0.01$ & $0$    \\
+    sets, $\mathrm{R}^k_{\mathrm{FI}} \le \alpha\ \forall k$                       & $36.5$ & $0.97$ & $0.01$ & $31.3$ & $0.99$ & $0.00$ & $25.2$ & $1.00$ & $0.04$ & $7.9$  & $0.97$ & $0.01$ \\
+    sets and rule                                                                 & $41.2$ & $0.01$ & $0$    & $43.0$ & $0.01$ & $0$    & $29.9$ & $0.05$ & $0$    & $11.6$ & $0.01$ & $0$    \\
+    rings, $\mathcal R_g \le \alpha / G$                                          & $63.5$ & $0$    & --     & $58.1$ & $0$    & --     & $46.6$ & $0$    & --     & $46.7$ & $0$    & --     \\
+    rings, $\P(\text{miss} \mid g) \le \varepsilon$                                & $64$   & $0$    & --     & $64$   & $0$    & --     & $64$   & $0$    & --     & $64$   & $0$    & --     \\
+    \hline
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.85\textwidth]{powermap_adaptive_regions.png}
+  \caption{Regions $\{x : \hat k(x) = k\}$ of the adaptive rule on \texttt{simple\_street\_canyon}, with noise ($15$\,dB, top) and
+  without noise (bottom), at the cell centres: left, the ideal $k^\star(x)$, which needs the truth; right, the LTT-FST rule $\hat k(x)$
+  at $\alpha = 0.03$ (median $\hat\lambda$ over the $500$ calibration sets). Colour: number of beams swept; red: the full sweep of all
+  $64$ beams. Triangle: the BS.}
+  \label{fig:powermap_adaptive}
+\end{figure}
