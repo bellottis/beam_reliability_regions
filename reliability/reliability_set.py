@@ -42,9 +42,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 from sklearn.pipeline import make_pipeline
 
-# Repository root (this file is in <repo>/reliability). train_net copies
-# train_test_func.py from the working directory, so we run from the root.
-repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# jmoraispk/Position-Beam-Prediction (train_test_func.py, Gathered_data_DEV; see original_repo.py). train_net copies
+# train_test_func.py from the working directory, so we run from there.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from original_repo import ORIGINAL_REPO as repo_root
 sys.path.insert(0, repo_root)
 os.chdir(repo_root)
 import train_test_func as func

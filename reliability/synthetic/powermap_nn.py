@@ -27,8 +27,9 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
-sys.path[:0] = [REPO, os.path.join(REPO, 'reliability')]
+sys.path.insert(0, os.path.dirname(HERE))
+from original_repo import ORIGINAL_REPO as REPO   # noqa: E402  (train_test_func.py)
+sys.path.insert(0, REPO)
 
 KMAX = 32     # ranking, pi^k and p^k are saved for k = 1..KMAX (adaptive k)
 TOL = 1e-9    # p^k is a ratio of counts: p = p_R or p = 1 exactly is possible, compare with a tolerance

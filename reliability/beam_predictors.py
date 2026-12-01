@@ -27,7 +27,13 @@ import copy
 import numpy as np
 import torch
 
-import train_test_func as func
+try:
+    import train_test_func as func
+except ImportError:                 # in jmoraispk/Position-Beam-Prediction, not in this repository
+    import sys
+    from original_repo import ORIGINAL_REPO
+    sys.path.append(ORIGINAL_REPO)
+    import train_test_func as func
 
 # NN hyperparameters (same as 2-normalize_split_train_test_plot.py)
 NN_PARAMS = dict(nodes_per_layer=256, layers=3 + 2, train_batch_size=32, lr=0.01,

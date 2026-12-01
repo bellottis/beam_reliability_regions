@@ -13,8 +13,10 @@ import torch
 
 from common import DATA, REL, M, SEEDS, folder
 
-sys.path.insert(0, os.path.dirname(REL)); sys.path.insert(0, REL)
-import train_test_func as func                      # noqa: E402  (repository root)
+sys.path.insert(0, REL)
+from original_repo import ORIGINAL_REPO           # noqa: E402
+sys.path.insert(1, ORIGINAL_REPO)
+import train_test_func as func                      # noqa: E402  (jmoraispk/Position-Beam-Prediction)
 from beam_predictors import NN_PARAMS               # noqa: E402
 
 ALL = ([folder(s, sd, True) for s in (15, 25, 40, 60, None) for sd in SEEDS] + [folder(25, sd, False) for sd in SEEDS]

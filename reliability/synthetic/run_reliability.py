@@ -40,8 +40,9 @@ from scipy.special import xlogy
 from scipy.stats import binom
 
 here = os.path.dirname(os.path.abspath(__file__))
-repo_root = os.path.dirname(os.path.dirname(here))
-sys.path[:0] = [repo_root, os.path.dirname(here)]
+sys.path.insert(0, os.path.dirname(here))
+from original_repo import ORIGINAL_REPO as repo_root   # noqa: E402  (train_test_func.py)
+sys.path.insert(0, repo_root)
 os.chdir(repo_root)                      # train_net copies train_test_func.py from the cwd
 import beam_predictors as bp             # noqa: E402
 
