@@ -42,7 +42,7 @@ The main tables `tab:powermap_ltt` and `tab:powermap_adaptive` and the adaptive 
 
 * The adaptive rule needs scores and losses in float64 and a λ grid down to $10^{-12}$ (`LAMS_ADAPTIVE` in `common.py`).
   In float32, $1 - \pi^{32}$ is rounded to 0 for 15–19% of the samples.
-* The calibration sets are drawn fresh (`CAL = 'fresh'` in the notebooks): x from the evaluation points, Y ~ Bernoulli(p^k(x));
-  for the adaptive rule one uniform U gives Y^k = 1{U < p^k(x)} for all k. Subsets of one reservoir (`CAL = 'reservoir'`, pool.npz)
-  share its sampling error and bias the outage.
+* The calibration sets are drawn fresh in the notebooks (`draw_cal`): x from the evaluation points, Y ~ Bernoulli(p^k(x)); for the
+  adaptive rule one uniform U gives Y^k = 1{U < p^k(x)} for all k. `pool.npz` is no longer used by the LTT notebooks: subsets of one
+  fixed sample share its sampling error and bias the outage (`check_fresh_cal.py`).
 * All numbers are on the evaluation points, i.e. at the users' positions. The maps are drawn at the cell centres.
