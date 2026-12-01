@@ -156,8 +156,68 @@ def ltt_regions(sigma=25, out=None):
     fig.savefig(out, dpi=170, bbox_inches='tight'); print('saved', out)
 
 
+def fi_example(out=os.path.join(REPORT_FIG, 'powermap_fi_example.png'), alpha=0.03, n=2000, reps=500):
+    """k = 3, sigma = 25 m, l_FI at alpha: plug-in, Naive and LTT-FST. Left: one calibration set in which Naive fails, empirical
+    and true risk against lambda. Right: true risk at the selected lambda over the 500 calibration sets of the notebook (same
+    generator and draw order as draw_cal in ltt_sionna_powermap_gauss.ipynb)."""
+    from common import hb_pvalues, ltt_fst
+    lams = np.round(np.arange(0, 0.7001, 0.0025), 4); jp = int(np.argmin(np.abs(lams - (1 - P_R))))
+    col = {'plug-in': '#a43fbf', 'Naive': '#eb6834', 'LTT-FST': '#2a78d6'}
+    sty = {'plug-in': ':', 'Naive': '-.', 'LTT-FST': '--'}
+    fig, axs = plt.subplots(2, 2, figsize=(11, 8.4), gridspec_kw=dict(width_ratios=(1.35, 1)))
+    for r, (noise, name) in enumerate(((True, 'noise at 15 dB'), (False, 'no noise'))):
+        ev = np.load(os.path.join(DATA, folder(25, 0, noise), 'eval.npz'))
+        p, pi = ev['pk'][:, 2].astype(float), ev['pik'][:, 2].astype(float)
+        Dm = (1 - pi)[:, None] <= lams[None]; E = P_R * (Dm * (1 - p)[:, None]).mean(0)
+        rr = np.random.default_rng(2); sel, curves = [], []
+        for _ in range(reps):
+            i = rr.integers(0, len(p), n); Y = rr.random(n) < p[i]
+            R = P_R * (Dm[i] & ~Y[:, None]).mean(0)
+            jn = np.flatnonzero(R <= alpha).max(); jl = ltt_fst(hb_pvalues(R, n, alpha))
+            sel.append((jn, -1 if jl is None else jl)); curves.append(R)
+        sel = np.array(sel); fails = np.flatnonzero(E[sel[:, 0]] > alpha); s = int(fails[0])
+        js = {'plug-in': jp, 'Naive': sel[s, 0], 'LTT-FST': sel[s, 1]}
+        xmax = 0.3 if noise else 0.14
+        a = axs[r, 0]
+        a.plot(lams, curves[s], color='#86b6ef', lw=1.5, label=r'empirical risk $\hat R_n(\lambda)$, one calibration set')
+        a.plot(lams, E, color='#0d366b', lw=2, label=r'true risk $\mathbb{E}\,\ell_{FI}(\lambda)$')
+        a.axhline(alpha, color='#52514e', lw=1, ls='--'); a.text(xmax * 0.99, alpha + 0.002, rf'$\alpha = {alpha}$', ha='right', fontsize=9)
+        # label of each method at the top of its line: (height, side); staggered so that close lines do not collide
+        place = ({'plug-in': (0.079, 'right'), 'LTT-FST': (0.079, 'left'), 'Naive': (0.066, 'left')} if noise else
+                 {'LTT-FST': (0.079, 'right'), 'Naive': (0.079, 'left'), 'plug-in': (0.050, 'left')})
+        for m, j in js.items():
+            a.axvline(lams[j], color=col[m], ls=sty[m], lw=1.6)
+            a.plot(lams[j], E[j], 'o', color=col[m], ms=8, mec='white', mew=1.5, zorder=5)
+            y, side = place[m]; dx = xmax * 0.012 * (1 if side == 'left' else -1)
+            a.text(lams[j] + dx, y, f'{m}\ntrue risk {E[j]:.3f}', ha=side, va='top', fontsize=8.5, color='#222222',
+                   bbox=dict(facecolor='white', edgecolor='none', pad=1.5))
+        a.set(xlim=(0, xmax), ylim=(0, 0.085), xlabel=r'$\lambda$', ylabel='risk')
+        a.set_title(f'{name}: one calibration set ($n = {n}$)', fontsize=10.5); a.grid(alpha=0.3)
+        if r == 0: a.legend(frameon=False, fontsize=8.5, loc='lower right')
+        b = axs[r, 1]; w = 0.002; edges = np.arange(0.010, 0.0501, w); mids = edges[:-1] + w / 2
+        tops = []
+        for k_, (m, jj) in enumerate((('Naive', sel[:, 0]), ('LTT-FST', sel[:, 1]))):
+            v = E[jj]; cnt = np.histogram(v, bins=edges)[0]; tops.append(cnt.max())
+            b.bar(mids + (k_ - 0.5) * w / 2, cnt, width=w / 2 * 0.85, color=col[m], hatch=None if m == 'Naive' else '///',
+                  edgecolor='white', lw=0.5, label=f'{m}: above $\\alpha$ in {np.mean(v > alpha):.0%} of the sets')
+        ymax = max(tops) * 1.12
+        b.axvline(alpha, color='#52514e', lw=1, ls='--'); b.text(alpha + 0.0004, ymax * 0.97, r'$\alpha$', va='top', fontsize=9)
+        pv = E[jp]
+        if pv <= edges[-1]:
+            b.axvline(pv, color=col['plug-in'], ls=':', lw=2, label=f'plug-in (no data): {pv:.3f}')
+        else:
+            b.annotate(f'plug-in (no data):\ntrue risk {pv:.3f}', xy=(edges[-1], ymax * 0.55), xytext=(-40, 0), textcoords='offset points',
+                       ha='right', va='center', fontsize=8.5, color='#222222',
+                       arrowprops=dict(arrowstyle='->', color=col['plug-in'], lw=1.8), annotation_clip=False)
+        b.set(xlabel=r'true risk at the selected $\hat\lambda$', ylabel=f'calibration sets (of {reps})', xlim=(edges[0], edges[-1]),
+              ylim=(0, ymax))
+        b.set_title(f'{name}: over {reps} calibration sets', fontsize=10.5); b.grid(alpha=0.3, axis='y')
+        b.legend(frameon=False, fontsize=8.5, loc='upper center', bbox_to_anchor=(0.5, -0.17), ncol=1)
+    plt.tight_layout(); fig.savefig(out, dpi=200); print('saved', out)
+
+
 if __name__ == '__main__':
     todo = {'conf_vs_dist': conf_vs_dist, 'sigma_sweep': sigma_sweep, 'p3_hist': p3_hist, 'train_density': train_density,
-            'ltt_regions': ltt_regions}
+            'ltt_regions': ltt_regions, 'fi_example': fi_example}
     for k in (todo if sys.argv[1] == 'all' else [sys.argv[1]]):
         todo[k]()
