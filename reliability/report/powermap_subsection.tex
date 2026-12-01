@@ -571,7 +571,23 @@ requirement on $\ell_{FI}$.
   \end{tabular}}
 \end{table}
 
-\paragraph{Results of the calibration.} Table~\ref{tab:powermap_ltt}. In both cases LTT keeps the outage below $\delta$ (at most
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_ltt_regions_s25.png}
+  \caption{Reliability set and its estimates for $k = 3$ ($\sigma = 25$\,m), with noise at $15$\,dB (top) and without noise
+  (bottom), at the cell centres. Left: the true $\XR^3 = \{p^3 \ge p_R\}$. Then the regions $\XRhat = \{\pi^3 \ge 1 - \hat\lambda\}$ of
+  plug-in, of LTT-FST on $\ell_{FI}$ ($\alpha = 0.03$) and of the ordered FST on $\bar\ell$ ($\alpha = 0.08$), at the median
+  $\hat\lambda$ over the $500$ calibration sets. Green: in both; orange: in $\XR^3$ only (missed); red: in $\XRhat$ only (falsely
+  included). Size and IoU on the evaluation points. Triangle: the BS.}
+  \label{fig:powermap_ltt_regions}
+\end{figure}
+
+\paragraph{Results of the calibration.} Table~\ref{tab:powermap_ltt} and Figure~\ref{fig:powermap_ltt_regions}. Figure~\ref{fig:powermap_ltt_regions}
+shows where the regions agree with $\XR^3$. With noise, every estimate covers the main street, where the network is right and
+confident, and misses the side streets that are reliable but where the confidence of the network stays below $1 - \hat\lambda$
+(orange); the false inclusions (red) are concentrated in the far corner on the right, where the network is over-confident, and they
+grow as $\hat\lambda$ grows, from plug-in to the ordered FST. Without noise, plug-in includes large far areas that are not reliable,
+and LTT removes them only by shrinking the region to the centre of the main street: most of $\XR^3$ is then missed. In both cases LTT keeps the outage below $\delta$ (at most
 $0.08$) and Naive does not ($0.61$--$0.77$). What the network decides is how large the certified region can be. Far from the BS,
 where it has no training data, the network is over-confident. With noise, however, its confidence there stays around $0.6$, below
 $p_R$, so few of these positions enter the plug-in region: it covers $0.22$ of $P_X$, of which $0.025$ lies outside $\XR^3$, and LTT-FST on $\ell_{FI}$ stops at $\hat\lambda = 0.13$,
@@ -590,7 +606,19 @@ any threshold ($0.76$). Without noise even this network is over-confident ($30\%
 $37\%$ with $\sigma = 25$\,m), and LTT-FST shrinks the plug-in region from $0.46$ to $0.35$ of $P_X$, with an IoU of $0.39$ against
 $0.24$ with $\sigma = 25$\,m. On $\bar\ell$ the level $0.08$ is again just above the floor ($0.069$), and Bonferroni certifies nothing in
 $99\%$ of the sets, the ordered FST in $54\%$. The training density changes how much LTT can certify, not whether the guarantee holds:
-the outage stays at most $0.04$.
+the outage stays at most $0.04$. Figure~\ref{fig:powermap_ltt_regions_s40} shows the regions. With noise, the better ranking of
+the network lets LTT-FST take, besides the main street, most of the reliable side streets that it missed with $\sigma = 25$\,m
+(IoU $0.74$ against $0.57$), with few false inclusions around the buildings near the BS. Without noise the far corners are again
+falsely included by plug-in, and LTT removes them by shrinking the region, which still keeps the main street and the streets
+below the BS.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{powermap_ltt_regions_s40.png}
+  \caption{As Figure~\ref{fig:powermap_ltt_regions}, for the network trained with $\sigma = 40$\,m. Without noise the ordered FST
+  certifies nothing in $54\%$ of the calibration sets; its region is drawn at the median $\hat\lambda$ over the other sets.}
+  \label{fig:powermap_ltt_regions_s40}
+\end{figure}
 
 \begin{table}[t]
   \centering

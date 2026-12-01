@@ -17,6 +17,9 @@ location, set the environment variable `POWERMAP_DATA`. For each setting, seed 0
 | `figures.py conf_vs_dist` | `report/figures/powermap_conf_vs_dist.png` | `fig:conf_vs_dist` |
 | `figures.py sigma_sweep` | `report/figures/powermap_sigma_sweep.png` (after `run_ltt_seeds.py sweep`) | `fig:sigma_sweep` |
 | `figures.py p3_hist` | `DATA/figures_overview_gauss/5_p3_hist.png` | histogram of $p^3$ (draft) |
+| `figures.py train_density` | `report/figures/powermap_train_density.png` | `fig:train_density` |
+| `figures.py ltt_regions` | `report/figures/powermap_ltt_regions_s25.png` (after `run_ltt_seeds.py gauss`) | `fig:powermap_ltt_regions` |
+| `python -c "import figures; figures.ltt_regions(40)"` | `report/figures/powermap_ltt_regions_s40.png` (after `run_ltt_seeds.py s40_both`) | `fig:powermap_ltt_regions_s40` |
 | `adaptive.py map` | `report/figures/powermap_adaptive_regions.png` | `fig:powermap_adaptive` |
 | `adaptive.py rings` | sets against rings at the λ certified by the sets | `tab:adaptive_rings` |
 | `adaptive.py constraints` | rule / sets / sets and rule / rings → `ltt_adaptive_k64/constraints.csv` | `tab:adaptive_multi` |
@@ -25,10 +28,6 @@ location, set the environment variable `POWERMAP_DATA`. For each setting, seed 0
 The main tables `tab:powermap_ltt` and `tab:powermap_adaptive` and the adaptive results come from the notebooks
 `ltt_sionna_powermap_gauss.ipynb` and `ltt_sionna_adaptive_k_gauss.ipynb` themselves. The figures of the overview come from
 `powermap_overview.ipynb`.
-
-**Not rewritten.** The script of `report/figures/powermap_train_density.png` (`fig:train_density`) was lost. That figure has
-two rows, σ = 40 and 25 m: the training positions, the $p^3$ map, and the ceiling or the change of $p^3$.
-
 ## Order to reproduce everything
 
 1. Train the networks with `synthetic/powermap_nn.py`.

@@ -77,7 +77,7 @@ def mode_gauss():
         fx.append(f.assign(seed=s)); ad.append(a.assign(seed=s))
         r06 = gf['run'](gf['alpha_fi'], 0.06); a05 = ga['run'](0.05)
         for name, c in gf['D'].items():
-            e06 = lambda meth: r06[(r06.case == name) & (r06.method == meth) & (r06.loss == 'lbar')].empty.mean()
+            e06 = lambda meth: r06[(r06.case == name) & (r06.method == meth) & (r06.loss == 'lbar')]['empty'].mean()
             ex.append({'seed': s, 'case': name, 'C': c['C'], 'R*': c['R_true'].min(), 'floor': c['floor'],
                        'best IoU': c['iou_curve'].max(), 'Spearman eval': spearmanr(c['pi_ev'], c['p_ev'])[0],
                        'fail top-3 whole area': 1 - c['p_ev'].mean(), 'E l_FI full region': P_R * (1 - c['p_ev'].mean()),

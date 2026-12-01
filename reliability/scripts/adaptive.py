@@ -75,7 +75,7 @@ def region_map(out=os.path.join(REPORT_FIG, 'powermap_adaptive_regions.png')):
         for a, key in zip(axs[r], ('kstar', 'ltt')):
             v = maps[key]; sc = a.scatter(*c['cells'].T, c=v, cmap=cmap, norm=bn, s=4, marker='s')
             a.plot(*c['bs'][:2], 'w^', ms=9, mec='k'); a.set_aspect('equal'); a.set_xticks([]); a.set_yticks([])
-            a.set_title(f"{name.split(', ')[1]}: {titles[key]}\nmean {v.mean():.1f} beams, full sweep in {np.mean(v == M):.0%} of the cells",
+            a.set_title(f"{'noise 15 dB' if name.endswith(', noise') else 'no noise'}: {titles[key]}\nmean {v.mean():.1f} beams, full sweep in {np.mean(v == M):.0%} of the cells",
                         fontsize=10)
     cb = fig.colorbar(sc, ax=axs, shrink=0.6, ticks=[(edges[i] + edges[i + 1]) / 2 for i in range(len(labels))])
     cb.ax.set_yticklabels(labels); cb.set_label(r'number of beams $\hat k(x)$ (region)')

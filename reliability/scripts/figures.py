@@ -119,7 +119,45 @@ def train_density(out=os.path.join(REPORT_FIG, 'powermap_train_density.png')):
     fig.savefig(out, dpi=200, bbox_inches='tight'); print('saved', out)
 
 
+def ltt_regions(sigma=25, out=None):
+    """k = 3: true reliability set X_R^3 and the regions of plug-in, LTT-FST on l_FI and the ordered FST on lbar (median lambda
+    over the 500 calibration sets, from run_ltt_seeds.py gauss / s40_both), at the cell centres; size and IoU on the evaluation
+    points, as in tab:powermap_ltt. Rows: noise at 15 dB, no noise."""
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+    out = out or os.path.join(REPORT_FIG, f'powermap_ltt_regions_s{sigma}.png')
+    src = (os.path.join(DATA, 'seeds', 'ltt_gauss', 'fixed_k3_all_seeds.csv') if sigma == 25
+           else os.path.join(DATA, 'ltt_s40_both', f'fixed_k3_s{sigma}.csv'))
+    tab = pd.read_csv(src); tab = tab[tab.seed == 0] if 'seed' in tab else tab
+    meths = [('plug-in', 'plug-in'), ('LTT-FST, l_FI (alpha 0.03)', r'LTT-FST on $\ell_{FI}$'),
+             ('ordered FST, lbar (alpha 0.08)', r'ordered FST on $\bar\ell$')]
+    cmap = ListedColormap(['#e6e5e0', '#1baf7a', '#eda100', '#d0342c'])
+    fig, axs = plt.subplots(2, 4, figsize=(18, 6.4), constrained_layout=True)
+    for r, (noise, case) in enumerate(((True, 'noise 15 dB'), (False, 'no noise'))):
+        f = folder(sigma, 0, noise)
+        t, ev = np.load(os.path.join(DATA, f, 'truth.npz')), np.load(os.path.join(DATA, f, 'eval.npz'))
+        cells, bs = t['cells'], t['bs'][:2]
+        in_c, in_e = t['pk'][:, 2] >= P_R - 1e-6, ev['pk'][:, 2] >= P_R - 1e-6
+        panels = [(r'true $\mathcal{X}_R^3$' + f': {in_e.mean():.2f} of $P_X$', np.where(in_c, 1, 0))]
+        for key, lab in meths:
+            lam = round(float(tab[(tab.method == key) & (tab.case == case)]['lambda'].iloc[0]) / 0.0025) * 0.0025
+            inc_c, inc_e = t['pik'][:, 2] >= 1 - lam - 1e-12, ev['pik'][:, 2] >= 1 - lam - 1e-12
+            iou = np.mean(inc_e & in_e) / max(np.mean(inc_e | in_e), 1e-12)
+            code = np.where(inc_c & in_c, 1, np.where(in_c, 2, np.where(inc_c, 3, 0)))
+            panels.append((f'{lab}, $\\hat\\lambda$ = {lam:.4g}: size {inc_e.mean():.2f}, IoU {iou:.2f}', code))
+        for a, (title, v) in zip(axs[r], panels):
+            a.scatter(*cells.T, c=v, cmap=cmap, vmin=0, vmax=3, s=4, marker='s')
+            a.plot(*bs, 'w^', ms=8, mec='k'); a.set_aspect('equal'); a.set_xticks([]); a.set_yticks([])
+            a.set_title(title, fontsize=10)
+        axs[r, 0].set_ylabel('noise at 15 dB' if noise else 'no noise', fontsize=11)
+    fig.legend(handles=[Patch(color=c_, label=l_) for c_, l_ in zip(['#1baf7a', '#eda100', '#d0342c'],
+               [r'in $\hat{\mathcal{X}}$ and $\mathcal{X}_R^3$', r'missed ($\mathcal{X}_R^3$ only)', r'falsely included ($\hat{\mathcal{X}}$ only)'])],
+               loc='lower center', ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.06), fontsize=11)
+    fig.savefig(out, dpi=170, bbox_inches='tight'); print('saved', out)
+
+
 if __name__ == '__main__':
-    todo = {'conf_vs_dist': conf_vs_dist, 'sigma_sweep': sigma_sweep, 'p3_hist': p3_hist, 'train_density': train_density}
+    todo = {'conf_vs_dist': conf_vs_dist, 'sigma_sweep': sigma_sweep, 'p3_hist': p3_hist, 'train_density': train_density,
+            'ltt_regions': ltt_regions}
     for k in (todo if sys.argv[1] == 'all' else [sys.argv[1]]):
         todo[k]()
